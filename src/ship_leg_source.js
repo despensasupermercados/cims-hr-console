@@ -471,9 +471,19 @@ export function keptLegs({ kept, registry, edits, vessels, visits, trainers } = 
   const brandOf = {};
   for (const v of (vessels || [])) if (v && v.name) brandOf[shipKey(v.name)] = BRAND_SHORT[v.brand] || v.brand || null;
   const near = (a, b) => { const g = daysApart(a, b); return g != null && Math.abs(g) <= ABSORB_DAYS; };
+  // ONE CONTRACT TDG RE-DATED IS ONE CONTRACT, also between two kept rows (night watch, 6 Dec 2026): TDG moved Batadlan's
+  // Voyager embark 14 -> 16 Apr between files, both rows were kept and later closed, and both were drawn — the survey asked
+  // him twice. Of two rows for the same crew and hull with embarks within ABSORB_DAYS, the copy the later file carried stands
+  // (closed later; a tie: the one with TDG's debark, then the later embark).
+  const rank = (k) => [String(k.closed_run_at || ""), dayOf(k.debarked_at) ? 1 : 0, dayOf(k.embarked_at) || ""];
+  const newer = (a, b) => { const x = rank(a), y = rank(b); for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] > y[i]; return false; };
+  const all = (kept || []).filter((k) => k && k.sc && dayOf(k.embarked_at) && k.vessel);
+  const superseded = (k) => all.some((o) => o !== k && o.sc === k.sc && shipKey(o.vessel) === shipKey(k.vessel)
+    && near(dayOf(o.embarked_at), dayOf(k.embarked_at)) && newer(o, k));
   const out = [];
   for (const k of (kept || [])) {
     const on = dayOf(k && k.embarked_at); if (!k || !k.sc || !on || !k.vessel) continue;
+    if (superseded(k)) continue;
     const ship = canonShipWith(k.vessel, SHIP_KEYS) || String(k.vessel).trim();
     const key = shipKey(ship);
     if ((registry || []).some((r) => r && r.sc === k.sc && shipKey(r.ship) === key && near(r.on, on))) continue;
