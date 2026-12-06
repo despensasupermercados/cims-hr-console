@@ -82,3 +82,27 @@ test("the count's SQL reads the kept record on real SQLite, and still answers wi
   const m0 = await W.contractCountMap(mk(false));
   assert.deepEqual([m0["SC-A"].added, m0["SC-B"].added], [0, 1], "no table yet: the snapshot's +1 still counts");
 });
+
+// NIGHT WATCH 6 DEC 2026: ONE CONTRACT TDG RE-DATED IS ONE CONTRACT, ALSO ONCE BOTH COPIES ARE KEPT. TDG moved Anthony Rey
+// Batadlan's Voyager embark from 14 to 16 Apr in the 22 Nov file (registry_contract kept both rows, the 14 Apr one closed on
+// 22 Nov); the 28 Nov file earmarked him for Serenade with no dates, closing the 16 Apr row too. keptLegs folded a kept row
+// only into the CURRENT file's contracts, never into another kept row, so the schedule drew two Voyager contracts (14 Apr ->
+// 13 Nov on Rita's typed sign-off, 16 Apr -> 13 Nov on TDG's debark): the end-of-contract survey invited him twice (22 Nov for
+// the 16 Apr contract, 29 Nov for the 14 Apr one) and reminded him twice. Real rows of 6 Dec 2026.
+test("night watch 6 Dec: two kept rows of one re-dated contract are one contract (Batadlan, Voyager), the newer file's copy", () => {
+  const SC = "SC-0038360";
+  const kept = [
+    { sc: SC, name: "Anthony Rey Batadlan", vessel: "MV VOYAGER OF THE SEAS", embarked_at: "2026-04-14", debarked_at: null, closed_run_at: "2026-11-22T09:53:58.730Z" },
+    { sc: SC, name: "Anthony Rey Batadlan", vessel: "MV VOYAGER OF THE SEAS", embarked_at: "2026-04-16", debarked_at: "2026-11-13", closed_run_at: "2026-11-28T17:25:58.351Z" },
+  ];
+  const edits = [{ sc: SC, seq: 1, ship: "Voyager", on_key: "2026-04-14", sign_off: "2026-11-13", updated_at: "2026-10-26T09:20:47.931Z" }];
+  const V = VESSELS.concat([{ name: "Voyager", brand: "Royal Caribbean" }]);
+  const legs = keptLegs({ kept, registry: [], edits, vessels: V, visits: [], trainers: [] });
+  assert.deepEqual(legs.map((l) => [l.ship, l.on, l.off, l.offSource]), [["Voyager", "2026-04-16", "2026-11-13", "tdg"]], "one contract, TDG's newer embark and its debark");
+  // either order in, the same answer out; a different hull or a contract months apart is never folded
+  assert.equal(keptLegs({ kept: kept.slice().reverse(), registry: [], edits, vessels: V }).length, 1);
+  const apart = keptLegs({ kept: [kept[1], { ...kept[0], embarked_at: "2025-08-01", debarked_at: "2026-02-20" }], registry: [], edits: [], vessels: V });
+  assert.equal(apart.length, 2, "two real Voyager contracts stay two");
+  const hulls = keptLegs({ kept: [kept[1], { ...kept[0], vessel: "MV LIBERTY OF THE SEAS", debarked_at: "2026-04-15" }], registry: [], edits: [], vessels: V });
+  assert.equal(hulls.length, 2, "another hull is another contract");
+});
