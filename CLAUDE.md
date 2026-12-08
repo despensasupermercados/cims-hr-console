@@ -1932,6 +1932,28 @@ Score Card — read only —, the upload review / profile / dashboard), every fi
   new one (John Aquitania, 7 and 14 Nov); Lanuza's survey of 2 Dec was right (Rita's 29 Nov sign-off, Macay aboard Adventure
   from that day; TDG's file had not caught up).
 
+**The schedule, the count and the upload — my 16 Nov logic corrected** (pinned by `test/kept_contracts.test.js`,
+`test/registry_schedule.test.js` — the "8 Dec" tests; production checked on 8 Dec 2026: only Gayda's contract moves):
+- **"Ended per TDG file" never runs into the next contract**: a kept contract whose only sign-off is the date of the file that
+  dropped it ends the day before the crew's next embark on any hull when that is earlier (`keptLegs`) — that file usually
+  shows the next embark already, so a transfer read as two contracts and the Score Card could score the first leg alone.
+  TDG's debark and Rita's typed date are never moved.
+- **A re-date of up to a month is one contract** (`REDATE_DAYS` = 31, `counter_sync.js`): between kept copies, and between a
+  kept copy and the current file's row on the same hull — a 6 → 16 Apr re-date left a phantom 6 Apr contract. Rita's typed
+  sign-off is still matched to a contract within `ABSORB_DAYS`. The count folds with the same window (#406's
+  `SAME_CONTRACT_DAYS`).
+- **A transfer suppresses its first leg only for a successor that ends in its turn** (the file's own row, or a kept copy TDG
+  debarked) and **never for a training visit** (`keptSince`): a last leg the file closed without a debark, or a teaching
+  visit 10 days after a full contract, hid a finished contract from the count.
+- **The kept record reads a row TDG debarked that the latest file still carries** (`fetchKeptContracts`): Gayda's file row is
+  Earmarked Brilliance beside her Voyager contract's dates, so that contract was drawn nowhere (statement, profile). A row
+  the file's own ended leg already draws is skipped. **An Earmarked row never re-files a contract on its next ship**
+  (`keepContracts` binds no vessel for it; Gayda's row was re-filed on Brilliance on 6 Dec and is restored to Voyager), and
+  **Earmarked for the ship his contract runs on never closes it** (§11f, Purnama).
+- **A file row WITHOUT an embark absorbs no card** (§10d's window, `gap == null` skips): the 6 Dec 10:11 file had Padilla (Xcel)
+  and Macay (Adventure) On board with EMBARKEDDATE "-"; their dated cards were deleted and both seats lost every date. The
+  cards' planned sign-offs were never recorded, so they are not rebuilt: Rita re-adds the sign-ons or Joy fixes TDG's file.
+
 ## 12. Performance invariants (2026-07-17 round-trip fix — don't regress these)
 The D1 data is tiny and sub-millisecond; console latency is Worker->D1 ROUND TRIPS. Pinned by
 `test/perf_invariants.test.js` (static guards, same approach as sqlsafety):

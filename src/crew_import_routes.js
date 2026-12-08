@@ -74,13 +74,18 @@ export async function keepContracts(env, registry, runAt, held = []) {
   if (!rows.length) return { kept: 0, closed: 0 };
   const stmts = rows.map((r) => env.DB.prepare(
     "INSERT INTO registry_contract (sc, embarked_at, vessel, debarked_at, name, first_run_at, last_run_at, closed_run_at) VALUES (?,?,?,?,?,?,?,NULL) " +
-    "ON CONFLICT(sc, embarked_at) DO UPDATE SET vessel=excluded.vessel, debarked_at=COALESCE(excluded.debarked_at, registry_contract.debarked_at), name=COALESCE(excluded.name, registry_contract.name), last_run_at=excluded.last_run_at, closed_run_at=NULL")
-    .bind(String(r.agency_id), isoDay(r.embarked_at), r.vessel_observed ?? null, isoDay(r.debarked_at), r.name ?? null, runAt, runAt));
+    "ON CONFLICT(sc, embarked_at) DO UPDATE SET vessel=COALESCE(excluded.vessel, registry_contract.vessel), debarked_at=COALESCE(excluded.debarked_at, registry_contract.debarked_at), name=COALESCE(excluded.name, registry_contract.name), last_run_at=excluded.last_run_at, closed_run_at=NULL")
+    // An EARMARKED row names the NEXT ship beside the last contract's dates (8 Dec 2026: Gayda, Earmarked Brilliance, still
+    // carrying her Voyager contract's embark and debark — the kept contract was re-filed on Brilliance). Its ship is never
+    // the contract's: the kept row keeps the hull it had.
+    .bind(String(r.agency_id), isoDay(r.embarked_at), r.status === "Earmarked" ? null : (r.vessel_observed ?? null), isoDay(r.debarked_at), r.name ?? null, runAt, runAt));
   // a contract this file no longer carries: stamped once with the file that dropped it (never a date the console infers).
   // A crew the file still has On board THE SAME SHIP without a readable embark ("-", or a cell the parser refused) says nothing
   // about his contract: it stays open (16 Nov 2026 review: a blank embark closed a contract TDG still had On board). Earmarked
   // for the next ship, ashore or aboard another ship with no date: that contract is over. A collision's crew keeps his rows.
-  const undated = (registry || []).filter((r) => r && r.agency_id && !isoDay(r.embarked_at) && r.status === "On board" && r.vessel_observed)
+  // Earmarked for the very ship his contract runs on, undated, is his NEXT contract there (§11f, Purnama on Xcel), never the end
+  // of this one (8 Dec 2026 review: it closed his row, and the board dropped his live leg).
+  const undated = (registry || []).filter((r) => r && r.agency_id && !isoDay(r.embarked_at) && (r.status === "On board" || r.status === "Earmarked") && r.vessel_observed)
     .map((r) => ({ sc: String(r.agency_id), v: String(r.vessel_observed) }));
   stmts.push(env.DB.prepare("UPDATE registry_contract SET closed_run_at=? WHERE closed_run_at IS NULL AND last_run_at < ? AND sc NOT IN (SELECT value FROM json_each(?)) " +
     "AND NOT EXISTS (SELECT 1 FROM json_each(?) j WHERE json_extract(j.value,'$.sc') = registry_contract.sc AND json_extract(j.value,'$.v') = registry_contract.vessel)")
@@ -445,8 +450,10 @@ export async function apiCrewImportApply(request, env, deps) {
   }
   // THE FILE ABSORBS THE CARD (Miguel, 7 Oct 2026: "when Rita uploads a new TDG file matching that seafarer,
   // take the file's row and eliminate the green template"). A card the file CONFIRMS aboard — same crew, On
-  // board the same hull — whose sign-on sits within ABSORB_DAYS of the file's embark (or the file carries no
-  // embark) has done its job: the file's row is the seat now. A sign-off Rita CONFIRMED on the card is kept
+  // board the same hull — whose sign-on sits within ABSORB_DAYS of the file's embark has done its job: the file's row is
+  // the seat now. A file row WITHOUT an embark absorbs nothing (8 Dec 2026 review: the 6 Dec 10:11 file had Padilla, Xcel,
+  // and Macay, Adventure, On board with EMBARKEDDATE "-"; their dated cards were deleted and both seats lost every date —
+  // the card is the only date the console has until TDG's file carries one). A sign-off Rita CONFIRMED on the card is kept
   // for that contract first (contract_edit under the embark date: "that date stands until she changes it");
   // a card whose dates the file disagrees with by more than the window is left for Rita (reported confirmed,
   // not absorbed). Nothing else about the card is copied — the file is the record. After the batch: a card
@@ -459,7 +466,7 @@ export async function apiCrewImportApply(request, env, deps) {
       const a = (projections || []).find((x) => x && x.id === it.id); if (!a) continue;
       const w = fileBy[String(it.sc)] || {};
       const gap = w.embarked_at && it.sign_on ? daysBetween(w.embarked_at, it.sign_on) : null;
-      if (gap != null && Math.abs(gap) > ABSORB_DAYS) continue;
+      if (gap == null || Math.abs(gap) > ABSORB_DAYS) continue;
       let kept = null;
       if (a.off_date_conf && a.planned_sign_off && deps.recordSignoff) {
         kept = await deps.recordSignoff(env, { sc: it.sc, on_key: w.embarked_at || it.sign_on, sign_off: a.planned_sign_off, embark: a.on_port_seed || null, disembark: a.off_port_seed || null }).catch((e) => ({ ok: false, error: String((e && e.message) || e) }));

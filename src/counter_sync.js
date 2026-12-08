@@ -27,6 +27,10 @@ export function daysBetween(a, b) {
 // How close a projected sign-on has to be to a Counter sign-on for them to be the same contract.
 // A week: TDG books the real crew-change port, Rita projects the nearest turnaround she knows.
 export const ABSORB_DAYS = 7;
+// How far TDG re-dates one contract's embark between two files of the kept record (registry_contract, 8 Dec 2026): two
+// rows of the same crew within a month are one contract — a real next contract starts after weeks at home (the bench's
+// floor is 42 days), never within 31 days of the last one's embark.
+export const REDATE_DAYS = 31;
 
 /* ------------------------------------------------------------------ *
  * Rita's edits: which leg an edit belongs to

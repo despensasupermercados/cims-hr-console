@@ -284,3 +284,18 @@ test("Rita's typed sign-off outranks the file's cross-over while TDG lists the c
   assert.deepEqual(v("SC-0038464|Enchantment"), { off: "2027-01-31", src: "rita", cur: true, held: false, rel: null }, "Valderrama: 31 Jan 2027, no longer red past a 3 Oct sign-off");
   assert.deepEqual(v("SC-0037752|Apex"), { off: "2026-10-07", src: "rita", cur: true, held: true, rel: "SC-0038129" }, "Belhida: the same date either way; passed while TDG lists him On board -> held");
 });
+
+// BUG HUNT 8 DEC 2026: the 6 Dec 10:11 file had Padilla (Xcel) and Macay (Adventure) On board with EMBARKEDDATE "-"; their
+// dated cards were absorbed and both seats lost every date. A file row without an embark absorbs nothing.
+test("8 Dec: a card the file confirms aboard but WITHOUT an embark date is never absorbed — the card is the seat's only date", async () => {
+  const removed = [];
+  const deps = { absorbCard: async (env, id) => { removed.push(id); return { ok: true }; } };
+  const undated = [{ ...FILE[0], EMBARKEDDATE: "-" }];
+  const env = { DB: fakeDB({ existing: EXISTING }) };
+  const d = { openProjections: async () => CARD(), ...deps };
+  const stage = await (await apiCrewImportStage(req({ rows: undated, file_hash: "h-nd" }), env, d)).json();
+  const body = await (await apiCrewImportApply(req({ review: stage.review, decisions: {}, file_hash: "h-nd", run_by: "Rita" }), env, d)).json();
+  assert.equal(body.ok, true);
+  assert.deepEqual(body.cards_absorbed, []);
+  assert.deepEqual(removed, [], "the card stays");
+});

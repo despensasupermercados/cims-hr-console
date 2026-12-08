@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync, unlinkSync } from "node:fs";
-import { keptLegs, legsFromRegistry, foldCounterHistory } from "../src/ship_leg_source.js";
+import { keptLegs, legsFromRegistry, foldCounterHistory, fetchKeptContracts } from "../src/ship_leg_source.js";
 import { completedSince } from "../src/contract_count.js";
 
 let DatabaseSync = null;
@@ -142,4 +142,65 @@ test("8 Dec: the count's SQL hands the vessel and the open copy to the fold (Bat
       ('SC-0038360', '2026-04-16', 'MV VOYAGER OF THE SEAS', '2026-11-13', 'A', '2026-11-22T09:53:58.730Z', '2026-11-22T09:53:58.730Z', NULL);`);
   const env = { DB: { prepare: (sql) => { const st = (a = []) => ({ bind: (...x) => st(x), all: async () => ({ results: d.prepare(sql).all(...a) }), first: async () => d.prepare(sql).get(...a) ?? null }); return st(); } } };
   assert.equal((await W.contractCountMap(env))["SC-0038360"].added, 1, "the file's 16 Apr row and the closed 14 Apr copy are one contract");
+});
+
+// ---- BUG HUNT 8 DEC 2026 (each reproduced on the old code first; my own logic of 16 Nov, corrected) ----
+import { scoreContracts } from "../src/scorequeue.js";
+import { keepContracts, REGISTRY_CONTRACT_DDL } from "../src/crew_import_routes.js";
+const KE = (o) => ({ sc: "SC-T", name: "Jaramiz Tuazon", vessel: "MV EXPLORER OF THE SEAS", embarked_at: "2026-06-06", debarked_at: null, closed_run_at: "2026-11-22T09:00:00Z", ...o });
+const V2 = VESSELS.concat([{ name: "Explorer", brand: "Royal Caribbean" }, { name: "Jewel", brand: "Royal Caribbean" }, { name: "Voyager", brand: "Royal Caribbean" }, { name: "Brilliance", brand: "Royal Caribbean" }]);
+
+test("8 Dec: a contract 'ended per TDG file' ends the day before the crew's next embark — a transfer stays one contract", () => {
+  const registry = [{ sc: "SC-T", ship: "Jewel", on: "2026-11-15", is_current: true, source: "registry" }];
+  const legs = keptLegs({ kept: [KE()], registry, edits: [], vessels: V2 });
+  assert.deepEqual(legs.map((l) => [l.ship, l.on, l.off, l.offSource]), [["Explorer", "2026-06-06", "2026-11-14", "file"]], "not 22 Nov, past the Jewel embark");
+  const contracts = scoreContracts(legs.concat([{ ...registry[0], off: "2027-05-15", ours: true }]), "SC-T");
+  assert.equal(contracts.length, 1, "Explorer + Jewel: one Score Card");
+  // TDG's own debark is never moved
+  assert.equal(keptLegs({ kept: [KE({ debarked_at: "2026-11-20" })], registry, edits: [], vessels: V2 })[0].off, "2026-11-20");
+});
+
+test("8 Dec: TDG re-dated the embark by more than a week (6 -> 16 Apr): one contract, never a phantom first one", () => {
+  const registry = [{ sc: "SC-T", ship: "Explorer", on: "2026-04-16", is_current: true, source: "registry" }];
+  assert.deepEqual(keptLegs({ kept: [KE({ embarked_at: "2026-04-06", closed_run_at: "2026-06-15T09:00:00Z" })], registry, edits: [], vessels: V2 }), []);
+  const two = keptLegs({ kept: [KE({ embarked_at: "2026-04-06", closed_run_at: "2026-06-15T09:00:00Z" }), KE({ embarked_at: "2026-04-16", debarked_at: "2026-11-13", closed_run_at: "2026-11-28T09:00:00Z" })], registry: [], edits: [], vessels: V2 });
+  assert.deepEqual(two.map((l) => [l.on, l.off]), [["2026-04-16", "2026-11-13"]]);
+});
+
+test("8 Dec: a contract TDG debarked that the file still carries beside an Earmarked row for the next ship is drawn on its own hull (Gayda)", { skip: !DatabaseSync }, async () => {
+  // the file: Earmarked Brilliance, still carrying her Voyager contract's dates; the kept record holds it on Voyager, open
+  const d = new DatabaseSync(":memory:"); d.exec(REGISTRY_CONTRACT_DDL);
+  d.prepare("INSERT INTO registry_contract VALUES ('SC-G','2025-09-03','MV VOYAGER OF THE SEAS','2026-04-14','Gayda','2026-10-07','2026-12-06',NULL), ('SC-X','2026-08-01','MV CELEBRITY XCEL',NULL,'X','2026-10-07','2026-12-06',NULL)").run();
+  const env = { DB: { prepare: (sql) => ({ all: async () => ({ results: d.prepare(sql).all() }) }) } };
+  const kept = await fetchKeptContracts(env);
+  assert.deepEqual(kept.map((k) => k.sc), ["SC-G"], "an open row TDG debarked is read; an open running one is not");
+  const legs = keptLegs({ kept, registry: [], edits: [], vessels: V2 });
+  assert.deepEqual(legs.map((l) => [l.ship, l.on, l.off, l.offSource]), [["Voyager", "2025-09-03", "2026-04-14", "tdg"]]);
+  // an On Vacation crew's open kept row is the file's own ended leg: never drawn twice
+  const ended = [{ sc: "SC-G", ship: "Voyager", on: "2025-09-03", off: "2026-04-14", is_current: false, source: "registry" }];
+  assert.deepEqual(keptLegs({ kept, registry: ended, edits: [], vessels: V2 }), []);
+});
+
+test("8 Dec: the count adds one for one contract — a re-dated copy (more than a week), a transfer's last leg without a debark, a visit", () => {
+  const AS = "2026-09-24", T = "2026-12-08", VY = "MV VOYAGER OF THE SEAS";
+  // TDG re-dated the embark by 10 days after the debark: the closed copy and the file's own (open) row are one contract
+  assert.equal(completedSince(AS, { embarked_at: "2026-03-24", debarked_at: "2026-11-16", kept: [{ on: "2026-03-14", off: "2026-11-16", vessel: VY, closed: "2026-11-20" }, { on: "2026-03-24", off: "2026-11-16", vessel: VY, open: true }] }, T), 1);
+  // two closed copies 12 days apart, each with TDG's debark
+  assert.equal(completedSince(AS, { embarked_at: "2027-01-10", debarked_at: null, kept: [{ on: "2026-03-14", off: "2026-11-16", vessel: VY, closed: "2026-11-20" }, { on: "2026-03-26", off: "2026-11-16", vessel: VY, closed: "2026-11-28" }] }, T), 1);
+  // a transfer whose last leg the file closed without a debark: the first leg's debark counts
+  assert.equal(completedSince(AS, { embarked_at: "2027-01-10", debarked_at: null, kept: [{ on: "2026-06-06", off: "2026-11-10", vessel: "MV EXPLORER OF THE SEAS", closed: "2026-11-22" }, { on: "2026-11-15", off: null, vessel: "MV JEWEL OF THE SEAS", closed: "2026-12-06" }] }, T), 1);
+  // a training visit embarked 10 days after is no successor
+  assert.equal(completedSince(AS, { embarked_at: "2026-11-20", debarked_at: null, visit: true, kept: [{ on: "2026-04-01", off: "2026-11-10", vessel: VY, closed: "2026-11-22" }] }, T), 1);
+  // a real transfer still counts once, at its end
+  assert.equal(completedSince(AS, { embarked_at: "2026-11-15", debarked_at: null, kept: [{ on: "2026-06-06", off: "2026-11-10", vessel: "MV EXPLORER OF THE SEAS", closed: "2026-11-22" }] }, T), 0);
+});
+
+test("8 Dec: the kept record keeps a contract's hull when an Earmarked row names the next ship, and Earmarked-here never closes it", { skip: !DatabaseSync }, async () => {
+  const d = new DatabaseSync(":memory:"); d.exec(REGISTRY_CONTRACT_DDL);
+  const env = { DB: { prepare: (sql) => { const st = (args = []) => ({ bind: (...a) => st(a), run: async () => { const r = d.prepare(sql).run(...args); return { meta: { changes: Number(r.changes) } }; } }); return st(); }, batch: async (s) => { const o = []; for (const x of s) o.push(await x.run()); return o; } } };
+  const R = (agency_id, vessel_observed, embarked_at, debarked_at = null, status = "On board") => ({ agency_id, name: agency_id, status, vessel_observed, embarked_at, debarked_at });
+  await keepContracts(env, [R("SC-G", "MV VOYAGER OF THE SEAS", "2025-09-03", "2026-04-14", "On Vacation"), R("SC-P", "MV CELEBRITY XCEL", "2026-04-26")], "2026-11-28T10:00:00Z");
+  await keepContracts(env, [R("SC-G", "MV BRILLIANCE OF THE SEAS", "2025-09-03", "2026-04-14", "Earmarked"), R("SC-P", "MV CELEBRITY XCEL", null, null, "Earmarked")], "2026-12-06T10:00:00Z");
+  const rows = d.prepare("SELECT sc, vessel, closed_run_at FROM registry_contract ORDER BY sc").all().map((r) => ({ ...r }));
+  assert.deepEqual(rows, [{ sc: "SC-G", vessel: "MV VOYAGER OF THE SEAS", closed_run_at: null }, { sc: "SC-P", vessel: "MV CELEBRITY XCEL", closed_run_at: null }]);
 });
