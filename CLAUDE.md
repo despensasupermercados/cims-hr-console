@@ -1195,6 +1195,16 @@ download link. An earlier "keep the six" answer is superseded — never attach f
   + `welcome_auto_since`): OFF until switched on, and switching on never emails a contract that started before that day. The
   missing training / day-7 / day-15 / SOP / booking links block nothing: no link = no button ("Rita sends you a time").
   Pinned by `test/crew_hub.test.js`, `test/welcome_email.test.js`, `test/welcome_send.test.js`.
+  **A card dated by default is not an embark; once per contract is per SHIP** (8 Dec 2026, Ida Purnama). The import's
+  earmark card for a TDG earmark (`createEarmarkCard`) is dated the printer's sign-off, else TODAY: on Xcel (no embark date
+  on the seat) that was 6 Dec, the day it was made, and two hours later the run welcomed him aboard Xcel, to
+  xc_printer@celebrity.com and his own address, though nobody had said he embarked. The daily run now HOLDS a card made on
+  or after its own sign-on day until Rita confirms the date (`on_date_conf`), moves it to a later day, or TDG's file dates it
+  (`datedByDefault`, the run's `held` list; the schedule is untouched; Rita's manual send is unchanged). And the welcome
+  within `ABSORB_DAYS` that makes a contract "already welcomed" must be on the SAME ship (`welcome_send.ship`,
+  migrations/0045 + `WELCOME_ALTERS` in the guard; a row written before it reads its ship from its activity_log line, and a
+  row whose ship cannot be read still counts): the Xcel row of 6 Dec would have swallowed his real Getaway welcome of 9 Dec.
+  Pinned by `test/bughunt_1208_welcome.test.js`.
 - **THE CREW VIEW — Data › Crew view** (Miguel, 19 Oct 2026: "I wanna make sure I know what the crew is seeing";
   "impersonating a crew .. rita can chose the person .. and then it can see audit the information"). Rita picks anyone (or one
   example per case: aboard with a contract number, aboard with no count on record, just signed on, Azamara, between

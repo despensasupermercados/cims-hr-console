@@ -11,6 +11,7 @@ import { welcomeContext, currentLeg, markCardVisits } from "./welcome_context.js
 import { welcomeEmail } from "./emails/hr.welcome.v1.js";
 import { shipMailbox } from "./audit.js";
 import { ABSORB_DAYS } from "./counter_sync.js";
+import { shipWord } from "./ship_codes.js";
 
 export const WELCOME_TEMPLATE = "hr.welcome.v1";
 export const WELCOME_CATCHUP_DAYS = 2;
@@ -18,8 +19,12 @@ export const WELCOME_TZ = "America/New_York";
 export const WELCOME_HOUR = "07";
 export const WELCOME_CC = "Rita.Berenyi@dg3.com";
 export const WELCOME_DDL = [
-  "CREATE TABLE IF NOT EXISTS welcome_send (sc TEXT NOT NULL, on_key TEXT NOT NULL, sent_at TEXT NOT NULL, sent_by TEXT, to_json TEXT, PRIMARY KEY (sc, on_key))",
+  "CREATE TABLE IF NOT EXISTS welcome_send (sc TEXT NOT NULL, on_key TEXT NOT NULL, sent_at TEXT NOT NULL, sent_by TEXT, to_json TEXT, ship TEXT, PRIMARY KEY (sc, on_key))",
 ];
+// The ship each welcome went to (8 Dec 2026): "once per contract" is the same ship within ABSORB_DAYS, and a welcome on
+// another ship is another contract. A new table has the column; production's gets it from this ALTER (addColumn). Rows
+// written before it read their ship from their activity_log line.
+export const WELCOME_ALTERS = ["ALTER TABLE welcome_send ADD COLUMN ship TEXT"];
 const iso = (v) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : null);
 const emailOk = (e) => /^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$/.test(String(e || "").trim());
 export const addDays = (d, n) => { const x = new Date(d + "T00:00:00Z"); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
@@ -55,6 +60,27 @@ export function welcomeDue(legs, today, since) {
   return out;
 }
 
+// A CARD DATED BY DEFAULT IS NOT AN EMBARK (8 Dec 2026, Ida Purnama). The import makes a console earmark for every TDG
+// earmark with no card (createEarmarkCard), dated by defaultProjectionDates: the printer's sign-off, else TODAY. On a hull
+// whose seat has no embark date (Xcel, 6 Dec) that is the day the card was made, so the card read as a contract that
+// started that morning and the run welcomed him aboard a ship nobody said he had joined — to the ship's mailbox and his
+// own address. A card made on or after its own sign-on day says when it was made, not when he embarked: it is welcomed
+// once Rita confirms the date (the card's sign-on tick, on_date_conf), moves it to a later day, or TDG's file dates it.
+// A card planned ahead (made before its sign-on) is welcomed on its day as before. The schedule is not touched: only
+// the welcome holds it.
+export function datedByDefault(card, leg) {
+  if (!card || !leg || leg.source !== "assignment") return false;
+  if (Number(card.on_date_conf) === 1) return false;
+  const made = iso(card.created_at), on = iso(leg.on);
+  return !!made && !!on && made >= on;
+}
+const sameShip = (a, b) => !!shipWord(a) && shipWord(a) === shipWord(b);
+// "SC-0040010 Xcel 2026-12-06 to xc_printer@…" -> "Xcel": the line the send writes in the same batch as its row.
+const shipOfLog = (line, sc, on) => {
+  const s = String(line || ""), head = sc + " ", i = s.indexOf(" " + on + " to ", head.length);
+  return s.startsWith(head) && i > head.length ? s.slice(head.length, i) : null;
+};
+
 export function installWelcome(deps) {
   const { ensure, boardLegs, linkFor, contacts, sendMail, json, today, origin } = deps;
 
@@ -67,8 +93,22 @@ export function installWelcome(deps) {
   // The welcome already sent for THIS contract: its sign-on can move by a few days after the send (Rita's card said 9 Nov,
   // TDG's file embarks him 8 Nov and absorbs the card — the file absorbs within ABSORB_DAYS, §10d), so a row within
   // ABSORB_DAYS of the sign-on is the same contract, never a second welcome to the ship and his address (23 Oct 2026 review).
-  const priorFor = (env, sc, on) => env.DB.prepare("SELECT sent_at, to_json, on_key FROM welcome_send WHERE sc=? AND on_key BETWEEN ? AND ? ORDER BY on_key DESC LIMIT 1")
-    .bind(sc, addDays(on, -ABSORB_DAYS), addDays(on, ABSORB_DAYS)).first();
+  // ON THE SAME SHIP (8 Dec 2026): a welcome within ABSORB_DAYS on ANOTHER ship is another contract — Purnama's wrong Xcel
+  // welcome of 6 Dec would have swallowed his Getaway one of 9 Dec. A row whose ship cannot be read counts as the same
+  // contract: never a second welcome on a guess.
+  const priorFor = async (env, sc, on, ship) => {
+    const r = await env.DB.prepare(`SELECT w.sent_at, w.to_json, w.on_key, w.ship,
+        CASE WHEN w.ship IS NULL THEN (SELECT l.detail FROM activity_log l WHERE l.action = 'welcome_send' AND l.detail LIKE w.sc || ' % ' || w.on_key || ' to %' ORDER BY l.at DESC LIMIT 1) END AS logline
+        FROM welcome_send w WHERE w.sc = ? AND w.on_key BETWEEN ? AND ? ORDER BY w.on_key DESC`)
+      .bind(sc, addDays(on, -ABSORB_DAYS), addDays(on, ABSORB_DAYS)).all();
+    return ((r && r.results) || []).find((x) => { const s = x.ship || shipOfLog(x.logline, sc, x.on_key); return !s || !ship || sameShip(s, ship); }) || null;
+  };
+  // The cards behind the due legs, one read: when each was made and whether Rita confirmed its sign-on.
+  const cardsOf = async (env, ids) => {
+    if (!ids.length) return new Map();
+    const r = await env.DB.prepare(`SELECT id, created_at, on_date_conf FROM assignment WHERE id IN (${ids.map(() => "?").join(",")})`).bind(...ids).all();
+    return new Map(((r && r.results) || []).map((c) => [c.id, c]));
+  };
 
   async function sendFor(env, sc, { by = "system", resend = false, dry = false, base } = {}) {
     await ensure(env);
@@ -83,7 +123,7 @@ export function installWelcome(deps) {
     const leg = currentLeg(legs, sc);
     const onKey = leg.on;
     const rc = welcomeRecipients({ contacts: cts, ship: leg.ship, personal: crew.email });
-    const prior = await priorFor(env, sc, onKey);
+    const prior = await priorFor(env, sc, onKey, leg.ship);
     const out = { ok: true, sc, ship: leg.ship, on: onKey, to: rc.to, cc: rc.cc, noShipMailbox: !rc.ship, noPersonal: !rc.personal, sent_before: prior ? prior.sent_at : null };
     if (!rc.to.length) return { ...out, ok: false, error: "no_recipient" };
     if (dry) return out;
@@ -96,8 +136,8 @@ export function installWelcome(deps) {
     if (!res || res.ok !== true) return { ...out, ok: false, error: "mail_failed", detail: res && res.error ? String(res.error).slice(0, 200) : null };
     const now = new Date().toISOString();
     await env.DB.batch([
-      env.DB.prepare("INSERT INTO welcome_send (sc, on_key, sent_at, sent_by, to_json) VALUES (?,?,?,?,?) ON CONFLICT(sc, on_key) DO UPDATE SET sent_at=excluded.sent_at, sent_by=excluded.sent_by, to_json=excluded.to_json")
-        .bind(sc, onKey, now, by, JSON.stringify({ to: rc.to, cc: rc.cc })),
+      env.DB.prepare("INSERT INTO welcome_send (sc, on_key, sent_at, sent_by, to_json, ship) VALUES (?,?,?,?,?,?) ON CONFLICT(sc, on_key) DO UPDATE SET sent_at=excluded.sent_at, sent_by=excluded.sent_by, to_json=excluded.to_json, ship=excluded.ship")
+        .bind(sc, onKey, now, by, JSON.stringify({ to: rc.to, cc: rc.cc }), leg.ship || null),
       env.DB.prepare("INSERT INTO activity_log (id,user_id,action,detail,at) VALUES (?,?,?,?,?)").bind("act_" + crypto.randomUUID(), by, "welcome_send", sc + " " + leg.ship + " " + onKey + " to " + rc.to.join(", "), now),
     ]);
     return { ...out, sent: true, sent_at: now };
@@ -115,9 +155,15 @@ export function installWelcome(deps) {
     await ensure(env);
     const t = today(), since = await setting(env, "welcome_auto_since");
     const due = welcomeDue(await legsOf(env), t, since);
-    const report = { sent: [], failed: [] };
+    const report = { sent: [], failed: [], held: [] };
+    const ids = [...new Set(due.filter((l) => l.source === "assignment" && l.assignment_id).map((l) => l.assignment_id))];
+    let cards = new Map(), cardErr = null;
+    try { cards = await cardsOf(env, ids); } catch (e) { cardErr = String(e && e.message || e).slice(0, 160); }
     for (const leg of due) {
-      if (await priorFor(env, leg.sc, leg.on)) continue;
+      // a card the run could not read is not welcomed on a guess: listed as failed, tried again the next morning
+      if (cardErr && leg.source === "assignment") { report.failed.push({ sc: leg.sc, ship: leg.ship, on: leg.on, error: "card_read_failed: " + cardErr }); continue; }
+      if (datedByDefault(cards.get(leg.assignment_id), leg)) { report.held.push({ sc: leg.sc, ship: leg.ship, on: leg.on, why: "card_dated_by_default" }); continue; }
+      if (await priorFor(env, leg.sc, leg.on, leg.ship)) continue;
       const r = await sendFor(env, leg.sc, { by: "auto" }).catch((e) => ({ ok: false, error: String(e && e.message || e).slice(0, 160) }));
       (r.sent ? report.sent : report.failed).push({ sc: leg.sc, ship: leg.ship, on: leg.on, error: r.error || null });
     }
