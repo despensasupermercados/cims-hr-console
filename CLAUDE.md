@@ -1959,6 +1959,26 @@ Score Card — read only —, the upload review / profile / dashboard), every fi
   and Macay (Adventure) On board with EMBARKEDDATE "-"; their dated cards were deleted and both seats lost every date. The
   cards' planned sign-offs were never recorded, so they are not rebuilt: Rita re-adds the sign-ons or Joy fixes TDG's file.
 
+**What people read** (pinned by `test/bughunt_1208_pages.test.js`):
+- **A part-life figure is shown only where HON's own double read agreed on that number** (`shownLife` → `agreeWithChecks`,
+  `lifeCheckKey`): Mark John Bornea's Independence lists were marked verified while their `check` rows said otherwise —
+  "Charging corona yellow 591%" where both reads say 530, "Developing unit cyan 440%" where both say 119 (the magenta value: a
+  mapping fault in HON, to report to cims-hon), "Charging corona black 394%" where the reads disagree. Such a figure is named
+  among those not checked; the crew's page says "Read. Thank you." instead of a count. **The hourly re-read never touches a
+  filed audit** (`NOT EXISTS audit_eval`): Independence, filed 16 Nov, was read again on 6 Nov's version bump.
+- **History opens on the last 12 months** (it read "This year" and would open empty on 1 January).
+- **The Crew Hub says "Aboard <ship>" for a crew TDG has On board with no embark date** (`hubModel` reads `registry_snapshot`):
+  Padilla (Xcel) and Macay (Adventure) read "Between contracts. Rita has your next contract." (§10k: never mislead a seafarer
+  aboard).
+- **The profile names who relieved a contract TDG ended** (the board decides a reliever for running contracts only; an ended
+  one takes the same rule, `pickReliever`): Marto, Jugao, Belhida, Gonzales and Cina read "After · Not on record". **"In TDG"
+  for a reliever whose card has started** (Ordoño, Eclipse): the card is a schedule leg then, and TDG's Earmarked row still
+  counts.
+- **The dashboard counts a card "ABOARD · AWAITING TDG FILE" as aboard** (`seatsOf`), like the audit's `aboardOf` and HON's
+  SeatReader.
+- Left for later, reported: "Next 7 days" draws no lane for a hull with no dated seat (no case today: Getaway is paused);
+  the import review and the board read a rejected TDG earmark differently after Apply (Aquitania, Xcel, low).
+
 ## 12. Performance invariants (2026-07-17 round-trip fix — don't regress these)
 The D1 data is tiny and sub-millisecond; console latency is Worker->D1 ROUND TRIPS. Pinned by
 `test/perf_invariants.test.js` (static guards, same approach as sqlsafety):

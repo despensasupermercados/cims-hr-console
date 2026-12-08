@@ -6,7 +6,7 @@
 // test/crew_hub.test.js on real SQLite.
 import { hubPage, hubGonePage } from "./crew_hub.js";
 import { nextPayday } from "./payroll.js";
-import { shipCode } from "./ship_codes.js";
+import { shipCode, shipWord } from "./ship_codes.js";
 import { EXPENSE_XLSX_B64, CALENDAR_PNG_B64 } from "./hub_assets.js";
 import { currentLeg, welcomeContext, markCardVisits, legWithOff } from "./welcome_context.js";
 import { welcomeEmail } from "./emails/hr.welcome.v1.js";
@@ -29,12 +29,18 @@ const iso = (v) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.sl
 const firstWord = (s) => String(s || "").trim().split(/\s+/)[0] || "";
 
 // The page's model: who, the running contract and how its sign-off was set, the contract number (count + 1) or null.
-export function hubModel({ crew, leg, count, today }) {
+export function hubModel({ crew, leg, count, today, tdg }) {
   const m = { first: firstWord(crew && crew.first_name), today, contractNo: Number.isInteger(count) && count >= 0 ? count + 1 : null };
   leg = legWithOff(leg);   // a card saved without a sign-off still runs: projected, and said so (16 Nov 2026)
   if (leg && iso(leg.on) && iso(leg.off)) {
     Object.assign(m, { ship: leg.ship || null, code: shipCode(leg.ship) || null, brand: leg.brand || null, on: iso(leg.on), off: iso(leg.off),
       offSource: leg.offSource || "projected", offProjected: !leg.offSource || leg.offSource === "projected" });
+  } else if (tdg && tdg.status === "On board" && tdg.vessel && !iso(tdg.embarked_at)) {
+    // ABOARD WITHOUT DATES (8 Dec 2026 review): TDG's file has the crew On board a ship with no EMBARKEDDATE (Padilla, Xcel;
+    // Macay, Adventure — 6 Dec), so the schedule has no running contract and the page told a seafarer aboard "Between
+    // contracts. Rita has your next contract." §10k: the Hub never misleads a seafarer aboard. The audit reads the same seat.
+    const w = shipWord(tdg.vessel), ship = w ? w[0].toUpperCase() + w.slice(1) : String(tdg.vessel);
+    Object.assign(m, { aboardUndated: true, ship, code: shipCode(ship) || null });
   }
   return m;
 }
@@ -56,14 +62,16 @@ export function installHub(deps) {
   async function modelFor(env, sc) {
     // a read that FAILS is not "between contracts" or "no count on record": boardLegs throws on a failed read by design (§11c),
     // and the page says it could not load rather than tell a seafarer aboard that Rita has his next contract (23 Oct 2026)
-    const [crew, legs, count] = await Promise.all([
+    const [crew, legs, count, tdg] = await Promise.all([
       env.DB.prepare("SELECT agency_id, first_name, last_name FROM crew WHERE agency_id=?").bind(sc).first(),
       legsOf(env),
       bonusCount(env, sc),
+      // TDG's own row: a crew On board with no embark date is aboard, not between contracts
+      Promise.resolve().then(() => env.DB.prepare("SELECT status, vessel, embarked_at FROM registry_snapshot WHERE agency_id=?").bind(sc).first()).catch(() => null),
     ]);
     if (!crew) return null;
     const leg = currentLeg(legs, sc);
-    return { crew, legs, leg, count, model: hubModel({ crew, leg, count, today: today() }) };
+    return { crew, legs, leg, count, model: hubModel({ crew, leg, count, today: today(), tdg }) };
   }
 
   async function hubFor(env, token) {

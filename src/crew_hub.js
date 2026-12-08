@@ -53,7 +53,7 @@ export function hubPage(m) {
   const on = iso(m.on), off = iso(m.off), hasK = !!(on && off && off >= on);
   const CREW = { first: esc(m.first || "there"), ship: esc(m.ship || ""), code: esc(m.code || ""),
     brand: String(m.brand || "").toLowerCase(), on, off, offProjected: !!m.offProjected,
-    contractNo: Number.isInteger(m.contractNo) && m.contractNo >= 1 ? m.contractNo : null };
+    contractNo: Number.isInteger(m.contractNo) && m.contractNo >= 1 ? m.contractNo : null, aboardUndated: !!m.aboardUndated };
   const year = TODAY.slice(0, 4);
   const rows = payrollRows(year);
   const next = nextPayday(TODAY);
@@ -261,7 +261,7 @@ export function hubPage(m) {
   <div class="rule"><i></i><i></i></div>
   <div class="top"><div class="wrap">
    <div class="brand"><div class="wm">CIMS<i></i><small>CRUISE INDUSTRY MANAGED SERVICES</small></div><span class="hubtag">CREW HUB</span></div>
-   <div class="hello"><h1>Hi ${CREW.first}.</h1><p>${hasK && CREW.ship ? `${CREW.code ? `<span class="code">${CREW.code}</span>` : ""}${CREW.ship} &middot; day ${cDay} of your contract` : "Everything you need, on one page."}</p></div>
+   <div class="hello"><h1>Hi ${CREW.first}.</h1><p>${hasK && CREW.ship ? `${CREW.code ? `<span class="code">${CREW.code}</span>` : ""}${CREW.ship} &middot; day ${cDay} of your contract` : CREW.aboardUndated && CREW.ship ? `${CREW.code ? `<span class="code">${CREW.code}</span>` : ""}${CREW.ship} &middot; aboard` : "Everything you need, on one page."}</p></div>
   </div></div>
   
   <div class="cards">
@@ -281,8 +281,9 @@ export function hubPage(m) {
     <div style="margin-top:auto;padding-top:14px"><div class="track" style="margin-top:0"><i style="width:${cPct}%"></i></div>
     <div class="ends"><span>On <b>${dmy(CREW.on)}</b></span><span>Off <b>${CREW.offProjected ? "~" : ""}${dmy(CREW.off)}</b></span></div>
     <div class="muted" style="padding-top:6px;font-size:12.5px">${offNote}</div></div>` : `
-    <div class="mid">Between contracts</div>
-    <div class="muted" style="margin-top:4px">Rita has your next contract. Your paydays and benefits are below.</div>`}
+    ${/* TDG has them On board with no embark date (8 Dec 2026): aboard, never "between contracts" */ ""}${CREW.aboardUndated ? `<div class="mid">${CREW.ship}</div>
+    <div class="muted" style="margin-top:4px">Aboard. Your contract dates are not in the crew file yet; they show here as soon as they are.</div>` : `<div class="mid">Between contracts</div>
+    <div class="muted" style="margin-top:4px">Rita has your next contract. Your paydays and benefits are below.</div>`}`}
    </div>
    <div class="card">
     <span class="lab">${CREW.contractNo ? "Your bonus" : "Multi Contract Bonus"}</span>${CREW.contractNo ? `

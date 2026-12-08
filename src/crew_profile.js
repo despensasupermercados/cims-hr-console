@@ -90,18 +90,25 @@ export function handovers(c, { legs, cards, tdgEarmarks, names, sc } = {}) {
     if (!before || g < before.gap) before = { sc: l.sc, name: nm(l.sc, l.name), off: l.off, src: legSrc(l), gap: g };
   }
   const after = [];
+  // TDG earmarks this crew for the hull: "in TDG" — on a card that is still a plan, and on a card whose sign-on came (8 Dec 2026
+  // review: Ordoño, Eclipse — the card turned into a schedule leg, the cards loop below skipped it, and the profile said
+  // "not in TDG yet" while the board and the dashboard said TDG has him)
+  const tdgHas = (who) => (tdgEarmarks || []).some((r) => r && r.agency_id === who && r.vessel && key(r.vessel) === k);
   for (const l of (legs || [])) if (l && l.sc && l.sc !== sc && !l.visit && key(l.ship) === k && iso(l.on) && l.on > c.on)
-    after.push({ sc: l.sc, name: nm(l.sc, l.name), on: l.on, off: iso(l.off) || null, src: legSrc(l) });
+    after.push({ sc: l.sc, name: nm(l.sc, l.name), on: l.on, off: iso(l.off) || null, src: legSrc(l), ...(legSrc(l) === "card" && tdgHas(l.sc) ? { tdg: true } : {}) });
   for (const a of (cards || [])) if (a && a.sc && a.sc !== sc && a.ship && key(a.ship) === k && iso(a.sign_on) && a.sign_on > c.on && !after.some((x) => x.sc === a.sc))
     after.push({ sc: a.sc, name: nm(a.sc, a.crew_name), on: iso(a.sign_on), off: iso(a.planned_sign_off) || null, src: "earmark", told: !!a.deployed_at,
       // TDG's file earmarks the same crew for this hull too: "EARMARK · TDG" on the board, so "in TDG" here (13 Oct 2026)
-      tdg: (tdgEarmarks || []).some((r) => r && r.agency_id === a.sc && r.vessel && key(r.vessel) === k) });
+      tdg: tdgHas(a.sc) });
   after.sort((a, b) => (a.on < b.on ? -1 : 1));
   // WHO RELIEVES HIM IS ONE RULE (reliever.js, Miguel 17 Oct 2026: "Adopt it everywhere"). A contract the board dates from
   // TDG's file carries the board's own answer (one person relieves one seat, decided across the hull): read it, never a
   // second opinion. Any other contract (the Counter's history, a card's seat): the same rule over these candidates.
+  // The board decides a reliever for RUNNING contracts only (legsFromRegistry); an ended file-dated contract carries none, so
+  // reading the board's answer there named nobody — "After · Not on record" on Marto, Jugao, Belhida, Gonzales, Cina (8 Dec 2026
+  // review). An ended contract takes the same rule over the same candidates.
   let next = null;
-  if (c.source === "registry" && !c.visit) {
+  if (c.source === "registry" && !c.visit && (c.is_current || (c.reliever && c.reliever.sc))) {
     const r = c.reliever;
     if (r && r.sc) next = after.find((x) => x.sc === r.sc && (!r.on || x.on === r.on)) || after.find((x) => x.sc === r.sc)
       || { sc: r.sc, name: nm(r.sc, r.name), on: iso(r.on) || null, off: null, src: r.cardId ? "earmark" : "tdg" };
