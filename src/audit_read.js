@@ -63,9 +63,37 @@ export const lifeTrusted = (s) => !!s && s.lifeVerified === true;
 // (`lifeNotShown`). A verified read with such a figure and no part past its rating is NOT a clean machine: one of the figures
 // it could not check may be past it. It reads "part life not verified" on every surface that knows two states (the
 // documents-in email), and the audit names what was checked (`lifePartial`).
+// THE READ'S OWN TWO SIDES DECIDE EACH FIGURE (8 Dec 2026 review). HON marked Mark John Bornea's Independence lists verified,
+// but beside them its own double read (`check`: key, first read, second read, agreed) contradicted the figures shown:
+// "Charging corona yellow 591%" where both reads say 530, "Developing unit cyan 440%" where both say 119 (the magenta value —
+// a mapping fault in HON), "Charging corona black 394%" where the reads disagree (394 / 384). A figure is shown only when its
+// check row agreed AND states that same number; any other is named among those not checked (`lifeNotShown`).
+const CHECK_PART = [[/^developing unit\b/, "devunit"], [/^developer\b/, "developer"], [/^drum\b/, "drum"], [/^charging corona\b/, "corona"], [/transfer belt|^belt\b/, "belt"], [/toner filter|^filter\b/, "filter"]];
+export function lifeCheckKey(name) {
+  const n = String(name || "").toLowerCase().trim();
+  const hit = CHECK_PART.find(([re]) => re.test(n)); if (!hit) return null;
+  if (hit[1] === "belt" || hit[1] === "filter") return hit[1];
+  const c = /\/\s*([ymck])\b/.exec(n); return c ? hit[1] + "/" + c[1].toUpperCase() : null;
+}
+const pctOf = (v) => { const m = /-?\d+(\.\d+)?/.exec(String(v == null ? "" : v)); return m ? Number(m[0]) : null; };
+function agreeWithChecks(s) {
+  if (!Array.isArray(s.check) || !s.check.length || !Array.isArray(s.lifeOver) || !s.lifeOver.length) return s;
+  const byKey = {}; for (const r of s.check) if (Array.isArray(r) && r[0]) byKey[String(r[0])] = r;
+  const keep = [], dropped = [];
+  for (const x of s.lifeOver) {
+    const r = byKey[lifeCheckKey(x && (x.name || x.label))];
+    if (r && r[3] === true && pctOf(r[1]) != null && pctOf(r[1]) === Number(x.pct) && pctOf(r[2]) === Number(x.pct)) keep.push(x);
+    else dropped.push((x && (x.label || x.name)) || "?");
+  }
+  if (!dropped.length) return s;
+  const ns = (Array.isArray(s.lifeNotShown) ? s.lifeNotShown : []).concat(dropped.filter((d) => !(s.lifeNotShown || []).includes(d)));
+  return Object.assign({}, s, { lifeOver: keep, lifeNotShown: ns, lifeUnverified: true, lifePartial: true });
+}
 export function shownLife(s) {
   if (!s || s.kind !== "machine-list") return s;
   if (lifeTrusted(s)) {
+    const c = agreeWithChecks(s);
+    if (c !== s) return c;
     const ns = Array.isArray(s.lifeNotShown) ? s.lifeNotShown : [];
     return ns.length && !(Array.isArray(s.lifeOver) && s.lifeOver.length) ? Object.assign({}, s, { lifeUnverified: true, lifePartial: true }) : s;
   }

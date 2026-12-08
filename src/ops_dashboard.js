@@ -40,7 +40,15 @@ export function relieverDocs(docs) {
 // the file does not have that crew aboard (drawn yellow on the board, kept in `crew` as non-current).
 function earmarksOf(sec) {
   const extra = (sec.crew || []).filter((c) => !c.current && (c.assignment_id || c.status === "Earmarked"));
-  return (sec.projections || []).concat(extra);
+  return (sec.projections || []).filter((p) => !(p && p.awaiting)).concat(extra);
+}
+// The hull's seats: the board's current crew and Rita's card past its sign-on drawn "ABOARD · AWAITING TDG FILE" — the audit's
+// aboardOf and HON's SeatReader read the same (8 Dec 2026 review: Ordoño, Eclipse since 3 Dec, was an earmark here, so once
+// the outgoing printer's sign-off passed the dashboard read Eclipse with nobody aboard).
+function seatsOf(sec) {
+  const cur = (sec.crew || []).filter((c) => c.current);
+  const have = new Set(cur.map((c) => c.agency_id).filter(Boolean));
+  return cur.concat((sec.projections || []).filter((p) => p && p.awaiting && p.agency_id && !have.has(p.agency_id)));
 }
 
 // WHO RELIEVES THE SEAT IS ONE RULE (reliever.js, Miguel 17 Oct 2026: "Adopt it everywhere"). The board names him for a
@@ -69,7 +77,7 @@ export function buildOps(input) {
   const people = {}; // sc -> code, for the birthdays (the rotation: aboard, earmarked, ashore)
   let aboard = 0, earmarkTotal = 0, earmarkInTdg = 0; const doubled = [];
   for (const sec of sections) {
-    const code = shipCode(sec.ship), seats = (sec.crew || []).filter((c) => c.current), ems = earmarksOf(sec);
+    const code = shipCode(sec.ship), seats = seatsOf(sec), ems = earmarksOf(sec);
     aboard += seats.length;
     if (seats.length > 1) doubled.push(code);
     for (const e of ems) { earmarkTotal++; if (tdgHas(e, sec.ship)) earmarkInTdg++; if (e.agency_id) people[e.agency_id] = people[e.agency_id] || code; }

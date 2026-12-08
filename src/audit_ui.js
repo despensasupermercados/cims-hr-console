@@ -1207,11 +1207,13 @@ export const AUDIT_HTML = String.raw`<!doctype html>
   function avg(list) { return list.length ? list.reduce(function (a, b) { return a + b; }, 0) / list.length : null; }
   function one(n, w, ws) { return n + " " + (n === 1 ? w : ws || w + "s"); }
   var RT = [["inventory", "Inventory"], ["technical", "Technical"], ["collaterals", "Collaterals"], ["overall", "Overall"]];
-  var PERIODS = [["year", "This year"], ["90", "Last 90 days"], ["all", "All time"]];
+  // the default period is the last 12 months, never the calendar year (8 Dec 2026 review: on 1 January "This year" opened
+  // History on "No audit filed in this period", hiding the app's audits and the 52 Forms audits)
+  var PERIODS = [["year", "Last 12 months"], ["90", "Last 90 days"], ["all", "All time"]];
   function inPeriod(a, p) {
     var d = String(a.filedAt || "").slice(0, 10), t = S.hist.today || S.today || "";
     if (p === "all") return true;
-    if (p === "year") return d.slice(0, 4) === t.slice(0, 4);
+    if (p === "year") return days(d, t) <= 365;
     return days(d, t) <= 90;
   }
   function loadHist() {

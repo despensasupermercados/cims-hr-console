@@ -147,7 +147,8 @@ export function installAuditRequest(deps) {
     // files correctly"): a read filed before lifeRows was kept, or one with none, says what is true. Nothing stored changes.
     const s = u && u.read && u.read.summary, noLife = !!(u && kind === "mgmt" && u.read_state === "ok" && s && s.kind === "machine-list" && !lifeWasRead(s));
     // a read that is not verified never tells the crew a count of parts (6 Nov 2026: "Read. 53 parts past rated life")
-    const unverified = !!(u && kind === "mgmt" && u.read_state === "ok" && s && s.kind === "machine-list" && lifeWasRead(s) && !lifeTrusted(s));
+    // ...nor a count a check row contradicts (8 Dec 2026: a figure its own double read disagrees with is no figure, shownLife)
+    const unverified = !!(u && kind === "mgmt" && u.read_state === "ok" && s && s.kind === "machine-list" && lifeWasRead(s) && (!lifeTrusted(s) || shownLife(s).lifePartial));
     return u ? { id: u.id, filename: u.filename, at: u.at, read_state: u.read_state, say: noLife ? "Read, but no parts-life page was found: part life not read." : unverified ? "Read. Thank you." : (u.read && u.read.say) || (u.read_state === "pending" ? "Reading…" : "") } : null;
   }
   // What the reads found per machine — ONE definition for the documents-in email and the audit's Machines step.
@@ -830,8 +831,10 @@ export function installAuditRequest(deps) {
     }
     out.reread = 0;
     // stale: an older read version, or no code read from HON's code reader (on the read, or on a re-read that was kept), or an
-    // older code version (a list that is not a PDF has none: its mark's version is null, never stale for it)
-    const stale = (await env.DB.prepare("SELECT u.id FROM audit_upload u JOIN audit_request r ON r.id=u.request_id WHERE u.kind='mgmt' AND u.superseded_at IS NULL AND u.read_state='ok' AND (COALESCE(u.read_version, 0) < ? OR (json_type(u.read_json, '$.summary.code') IS NULL AND json_type(u.read_json, '$.reread.code') IS NULL) OR COALESCE(json_extract(u.read_json, '$.reread.code.version'), json_extract(u.read_json, '$.summary.code.version'), ?) < ?) AND r.status IN ('sent','complete') ORDER BY u.at DESC LIMIT ?").bind(MGMT_READ_VERSION, MGMT_CODE_VERSION, MGMT_CODE_VERSION, REREAD_MAX).all().catch(() => ({ results: [] }))).results || [];
+    // older code version (a list that is not a PDF has none: its mark's version is null, never stale for it). Never a request
+    // already FILED (an audit_eval row; 8 Dec 2026 review: Independence, filed 16 Nov, was read again and its closed page
+    // rewritten — two of HON's vision calls per filed audit on every version bump).
+    const stale = (await env.DB.prepare("SELECT u.id FROM audit_upload u JOIN audit_request r ON r.id=u.request_id WHERE u.kind='mgmt' AND u.superseded_at IS NULL AND u.read_state='ok' AND (COALESCE(u.read_version, 0) < ? OR (json_type(u.read_json, '$.summary.code') IS NULL AND json_type(u.read_json, '$.reread.code') IS NULL) OR COALESCE(json_extract(u.read_json, '$.reread.code.version'), json_extract(u.read_json, '$.summary.code.version'), ?) < ?) AND r.status IN ('sent','complete') AND NOT EXISTS (SELECT 1 FROM audit_eval e WHERE e.request_id = r.id) ORDER BY u.at DESC LIMIT ?").bind(MGMT_READ_VERSION, MGMT_CODE_VERSION, MGMT_CODE_VERSION, REREAD_MAX).all().catch(() => ({ results: [] }))).results || [];
     for (const p of stale) {
       if (Date.now() - t0 > 240000) break;
       let r;
