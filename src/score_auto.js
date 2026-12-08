@@ -224,9 +224,11 @@ export async function gatherAuto(env, { sc, ship, signOn, signOff, crewName, tod
     // a TEST request's grade is a rehearsal: never a seafarer's score
     env.DB.prepare("SELECT e.visit_id, e.request_id, e.ship, e.score, e.filed_at, e.filed_by, COALESCE(r.sent_at, r.created_at) AS requested_at FROM audit_eval e LEFT JOIN audit_request r ON r.id = e.request_id WHERE e.agency_id=? AND COALESCE(r.test_mode, 0) = 0 ORDER BY e.filed_at DESC").bind(sc).all().catch(own("audits")),
     on ? env.DB.prepare("SELECT id, reporter, summary, ts FROM crew_intel WHERE agency_id=? AND status='filed' AND ts >= ? AND ts <= ?").bind(sc, on, off + "T23:59:59").all().catch(own("field reports")) : none(),
-    env.DB.prepare("SELECT r.role, r.answers_json, r.submitted_at FROM feedback_response2 r JOIN crew c ON c.id = r.crew_id WHERE c.agency_id=? AND r.superseded_at IS NULL").bind(sc).all().catch(own("feedback")),
+    env.DB.prepare("SELECT r.role, r.answers_json, r.submitted_at, q.requested_at FROM feedback_response2 r JOIN crew c ON c.id = r.crew_id LEFT JOIN feedback_request2 q ON q.id = r.request_id WHERE c.agency_id=? AND r.superseded_at IS NULL").bind(sc).all().catch(own("feedback")),
     env.PARTS_DB && on && keys.length ? env.DB.prepare("SELECT agency_id, first_name, last_name FROM crew").bind().all().catch(own("roster")) : none(),
-    ((env.PARTS_DB && on && keys.length) || (env.HON_DB && on && keys.length > 1)) && deps.boardLegs ? Promise.resolve().then(deps.boardLegs).catch(() => null) : null,
+    // a schedule that cannot be read is said, never the typed-name rule in its place (8 Dec 2026 review: the name rule charges
+    // the reliever who typed the order where the board rule charges the crew aboard 4+ weeks — the rush gate on the wrong man)
+    ((env.PARTS_DB && on && keys.length) || (env.HON_DB && on && keys.length > 1)) && deps.boardLegs ? Promise.resolve().then(deps.boardLegs).catch((e) => { failed.schedule = String((e && e.message) || e).slice(0, 120); return null; }) : null,
     // presses only (is_mfd 0), per ship, the contract's days; a table not created yet is no data, any other error is said
     env.HON_DB && on && keys.length ? env.HON_DB.prepare("SELECT ship, " + (keys.length > 1 ? "day, " : "") + "SUM(color) AS c, SUM(mono) AS m, MIN(day) AS a, MAX(day) AS b FROM weekly_obp_clicks WHERE is_mfd = 0 AND ship IS NOT NULL AND day >= ? AND day <= ? GROUP BY ship" + (keys.length > 1 ? ", day" : "")).bind(on, off).all()
       .catch((e) => (/no such table/i.test(String((e && e.message) || e)) ? none() : fail("clicks")(e))) : none(),
@@ -248,13 +250,16 @@ export async function gatherAuto(env, { sc, ship, signOn, signOff, crewName, tod
   const answers = {}; let rayAt = null; const earlier = [];
   for (const r of resp.results || []) {
     if (on && r.submitted_at && day(r.submitted_at) < on) { earlier.push(r); continue; }
+    // ...and an answer to a window opened BEFORE this contract's sign-on is the previous contract's too (8 Dec 2026 review: A
+    // ends 1 Oct, B starts 25 Oct, Ray answers A's window on 28 Oct — it pre-filled B)
+    if (on && r.requested_at && day(r.requested_at) < on) { earlier.push({ ...r, window: day(r.requested_at) }); continue; }
     try { answers[r.role] = JSON.parse(r.answers_json || "{}"); } catch (e) {}
     if (r.role === "ray") rayAt = r.submitted_at;
   }
   const ix = buildCrewIndex(roster.results || []);
   const vm = [], notMine = [];
   for (const m of (misses.results || []).filter((x) => keys.includes(shipKey(x.ship)))) {
-    const o = legs ? missOwnerByBoard(m, sc, ix, legs) : missOwner(m.requester, sc, ix);
+    const o = legs ? missOwnerByBoard(m, sc, ix, legs) : failed.schedule ? { mine: false, rule: "unread", who: m.requester || "nobody named", others: [], unplaced: [] } : missOwner(m.requester, sc, ix);
     const why = o.rule === "board" && o.why ? " (charged to " + (o.mine ? "this crew" : o.owner) + ": " + o.why + ")" : "";
     const row = { ref: m.order_ref, at: m.submitted_at, total: m.grand_total, ship: m.ship, by: (o.who || "nobody named") + why, joint: o.joint };
     if (o.mine) vm.push(row); else notMine.push({ ...row, others: o.others, unplaced: o.unplaced, rule: o.rule });
@@ -304,11 +309,13 @@ export async function gatherAuto(env, { sc, ship, signOn, signOff, crewName, tod
   const notes = [];
   for (const m of notMine) {
     const head = "Vessel-side miss " + m.ref + " · " + day(m.at) + " · " + (m.ship || "") + " · placed by " + m.by;
-    notes.push({ factor: "sOrder", source: "Parts Portal", text: !m.unplaced.length ? head + ": another crew's miss, not counted."
+    if (m.rule === "unread") { notes.push({ factor: "sOrder", source: "Parts Portal", text: head + ": not counted. Check whose miss it is." }); continue; }
+    notes.push({ factor: "sOrder", source: "Parts Portal", text: !(m.unplaced || []).length ? head + ": another crew's miss, not counted."
       : m.rule === "board" ? head + ": not counted. Check whose miss it is." : head + ": the name is not on the roster, not counted. Check who placed it." });
   }
-  for (const r of earlier) notes.push({ factor: r.role === "ray" ? "sOrder" : r.role === "rolando" ? "sHand" : null, text: (r.role === "ray" ? "Ray" : r.role === "rolando" ? "Rolando" : r.role) + "'s answer of " + day(r.submitted_at) + " is from before this contract (sign-on " + on + "): kept as earlier feedback, not used", source: "Windows" });
+  for (const r of earlier) notes.push({ factor: r.role === "ray" ? "sOrder" : r.role === "rolando" ? "sHand" : null, text: (r.role === "ray" ? "Ray" : r.role === "rolando" ? "Rolando" : r.role) + "'s answer of " + day(r.submitted_at) + (r.window ? " answers the window opened " + r.window + ", before this contract (sign-on " + on + ")" : " is from before this contract (sign-on " + on + ")") + ": kept as earlier feedback, not used", source: "Windows" });
   if (failed.parts) notes.push({ factor: "sOrder", text: "The Parts Portal could not be read (" + failed.parts + "): vessel-side misses were NOT checked", source: "Parts Portal" });
+  if (failed.schedule && (misses.results || []).length) notes.push({ factor: "sOrder", text: "The schedule could not be read (" + failed.schedule + "): whose vessel-side miss it is was NOT decided, nobody was charged — check them by hand", source: "Keyman schedule" });
   if (failed.hon) notes.push({ factor: "sHand", text: "HON could not be read (" + failed.hon + "): the handover was NOT checked", source: "HON" });
   if (failed.count) notes.push({ factor: "sHand", text: "HON's inventory count could not be read (" + failed.count + ")", source: "HON inventory count" });
   if (failed.clicks) notes.push({ factor: "sMono", text: "OBP's clicks could not be read (" + failed.clicks + "): mono was NOT checked", source: "OBP clicks" });

@@ -10587,6 +10587,8 @@ function scBlockMsg(e){
   if(e.error==='already_scored')return 'A bonus is already recorded for '+fmtDateS(e.on)+' to '+fmtDateS(e.off)+', which overlaps these dates. One outcome per contract.';
   if(e.error==='transfer_partial')return 'These dates cover part of one contract'+(sh?' ('+sh+')':'')+': '+fmtDateS(e.on)+' to '+fmtDateS(e.off)+'. A transfer is one contract — score the whole of it.';
   if(e.error==='span_invalid')return 'The dates must be calendar days (YYYY-MM-DD), sign-off after sign-on.';
+  if(e.error==='out_of_order')return 'A later contract is already scored ('+fmtDateS(e.on)+' to '+fmtDateS(e.off)+'). The count runs forward from it, so an older contract cannot be added after it.';
+  if(e.error==='no_contract')return 'These dates are no contract on the schedule. Pick the contract from the list.';
   return '';
 }
 async function openScore(id){

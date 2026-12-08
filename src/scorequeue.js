@@ -91,19 +91,31 @@ export function defaultScoreLeg(legs, sc, today, opts = {}) {
 //                    running case was refused as still_aboard, an ENDED transfer could be committed leg by leg (27 Oct 2026).
 // already_scored is contract-aware (27 Oct 2026): an outcome overlapping ANY leg of the contract the span belongs to blocks,
 // not only one overlapping the typed dates — the other leg of a scored transfer used to be committable as a second outcome.
+//   out_of_order  — (8 Dec 2026 review) a span that ends before the start of an outcome already recorded for the crew: the
+//                    count steps from the LAST committed outcome (crewCount), so an older contract typed after a newer one
+//                    stepped the count a second time and paid the next ladder step (Apex scored after Edge: 3 -> 4 -> 5);
+//   no_contract   — (8 Dec 2026 review) a span that is none of the crew's contracts on the schedule (a holiday between two
+//                    contracts was committable: count + 1 and a payout); a crew the board knows nothing of is left as before;
+//   span_invalid  — also a day the calendar does not have ("2026-09-31") and a sign-off before the sign-on.
 const blank = (v) => !String(v == null ? "" : v).trim();
+const realDay = (d) => ISO.test(d) && !isNaN(Date.parse(d + "T00:00:00Z")) && new Date(d + "T00:00:00Z").toISOString().slice(0, 10) === d;
 export function commitBlock(legs, sc, today, outcomes, spanStart, spanEnd) {
   if (blank(spanStart) || blank(spanEnd)) return null;                       // the route's span_required answers a blank span
-  if (!ISO.test(spanStart) || !ISO.test(spanEnd)) return { error: "span_invalid" };
+  if (!realDay(spanStart) || !realDay(spanEnd) || spanEnd < spanStart) return { error: "span_invalid" };
   const C = scoreContracts(legs, sc);
   const mine = C.filter((c) => c.on <= spanEnd && endOf(c) >= spanStart);
   const reach = mine.reduce((r, c) => ({ on: c.on < r.on ? c.on : r.on, off: endOf(c) > r.off ? endOf(c) : r.off }), { on: spanStart, off: spanEnd });
   const prior = (outcomes || []).find((o) => o && o.span_start && o.span_end && reach.on <= o.span_end && reach.off >= o.span_start);
   if (prior) return { error: "already_scored", on: prior.span_start, off: prior.span_end };
+  const latest = (outcomes || []).filter((o) => o && o.span_start).sort((a, b) => (a.span_start < b.span_start ? 1 : -1))[0];
+  if (latest && spanEnd < latest.span_start) return { error: "out_of_order", on: latest.span_start, off: latest.span_end };
   if (spanEnd > today) return { error: "not_ended", off: spanEnd };
   const all = (legs || []).filter((h) => h && h.ours && h.sc === sc && ISO.test(h.on || ""));
   const hits = all.filter((h) => h.on <= spanEnd && endOf(h) >= spanStart);
   if (hits.length && hits.every((h) => h.visit)) return { error: "visit" };
+  // the board knows this crew's contracts and the dates are none of them; a crew the board knows nothing of is left to the
+  // commit's own checks, as before
+  if (C.length && !mine.length) return { error: "no_contract" };
   const held = mine.find((c) => c.held);
   if (held) return { error: "held_by_tdg", on: held.on, off: held.off, ship: held.ships.join(", ") };
   const running = mine.find((c) => c.current);
