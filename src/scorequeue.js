@@ -97,9 +97,17 @@ export function defaultScoreLeg(legs, sc, today, opts = {}) {
 //   no_contract   — (8 Dec 2026 review) a span that is none of the crew's contracts on the schedule (a holiday between two
 //                    contracts was committable: count + 1 and a payout); a crew the board knows nothing of is left as before;
 //   span_invalid  — also a day the calendar does not have ("2026-09-31") and a sign-off before the sign-on.
+//   handover_open — (Miguel, 8 Dec 2026: "Block until both are in") a contract that needs HON's signed handover (sign-off on or
+//                    after HON_FROM) is committed only once its window has closed, the day after sign-off + 10 days: before
+//                    that the card read 0 for a handover still allowed to come;
+//   audit_pending — an audit REQUESTED in the contract (sent, not cancelled, not a TEST) that Dexter has not graded yet: the card
+//                    read "no audit in this contract: full points" while one was being graded.
+// opts.pendingAudits = [{ requested_at, ship }] (the commit route and the card read them; pure here).
+export const HANDOVER_WAIT_DAYS = 10;
+const HANDOVER_FROM = "2026-11-01";   // = bonus.HON_FROM (scorequeue never imports bonus.js)
 const blank = (v) => !String(v == null ? "" : v).trim();
 const realDay = (d) => ISO.test(d) && !isNaN(Date.parse(d + "T00:00:00Z")) && new Date(d + "T00:00:00Z").toISOString().slice(0, 10) === d;
-export function commitBlock(legs, sc, today, outcomes, spanStart, spanEnd) {
+export function commitBlock(legs, sc, today, outcomes, spanStart, spanEnd, opts = {}) {
   if (blank(spanStart) || blank(spanEnd)) return null;                       // the route's span_required answers a blank span
   if (!realDay(spanStart) || !realDay(spanEnd) || spanEnd < spanStart) return { error: "span_invalid" };
   const C = scoreContracts(legs, sc);
@@ -124,5 +132,11 @@ export function commitBlock(legs, sc, today, outcomes, spanStart, spanEnd) {
   if (part) return { error: "transfer_partial", on: part.on, off: part.off, ship: part.ships.join(", ") };
   const older = C.find((c) => endedBy(c, today) && c.off < spanStart && !mine.includes(c) && !covered(c, outcomes) && dayDiff(c.off, today) <= SCORE_RECENT_DAYS);
   if (older) return { error: "older_first", on: older.on, off: older.off, ship: older.ships.join(", ") };
+  if (spanEnd >= HANDOVER_FROM && dayDiff(spanEnd, today) <= HANDOVER_WAIT_DAYS) {
+    const from = new Date(Date.parse(spanEnd + "T00:00:00Z") + (HANDOVER_WAIT_DAYS + 1) * 864e5).toISOString().slice(0, 10);
+    return { error: "handover_open", off: spanEnd, from };
+  }
+  const pend = (opts.pendingAudits || []).find((a) => a && a.requested_at && String(a.requested_at).slice(0, 10) >= spanStart && String(a.requested_at).slice(0, 10) <= spanEnd);
+  if (pend) return { error: "audit_pending", on: String(pend.requested_at).slice(0, 10), ship: pend.ship || "" };
   return null;
 }

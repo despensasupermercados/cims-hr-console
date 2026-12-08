@@ -1979,16 +1979,18 @@ Score Card — read only —, the upload review / profile / dashboard), every fi
 - Left for later, reported: "Next 7 days" draws no lane for a hull with no dated seat (no case today: Getaway is paused);
   the import review and the board read a rejected TDG earmark differently after Apply (Aquitania, Xcel, low).
 
-**The Score Card's findings of 8 Dec 2026 — MONEY (§1): a DRAFT for Miguel, never merged by the agent** (pinned by
+**The Score Card's findings of 8 Dec 2026 — MONEY (§1): approved by Miguel the same day ("Yes, merge all 5"), merged on his word** (pinned by
 `test/bughunt_1208_money.test.js`; `bonus_outcome` held 0 rows that day — nothing was paid under any of these):
 (1) **out of order**: an older contract committed after a newer one stepped the count twice (`commitBlock` `out_of_order`);
 (2) **no contract**: dates that are none of the crew's contracts on the board (a holiday) were committable (`no_contract`; a
 crew the board knows nothing of is left as before); (3) **a day the calendar lacks** ("2026-09-31") or a sign-off before the
 sign-on is `span_invalid`; (4) **a schedule that cannot be read charges nobody a miss** and says so (it fell back to the
-typed-name rule); (5) **Ray's answer to a window opened before this contract's sign-on is the previous contract's**. Still
-Miguel's to decide: whether the commit waits for the handover window (sign-off + 10 days) and for an audit requested in the
-contract to be graded — the card read 0 for a handover signed 2 days after the sign-off, and "no audit: full points" for one
-still being graded.
+typed-name rule); (5) **Ray's answer to a window opened before this contract's sign-on is the previous contract's**;
+(6) **the commit waits until both are in** (Miguel, 8 Dec 2026: "Block until both are in"): a contract that needs HON's signed
+handover (sign-off on or after `HON_FROM`) is committed from the 11th day after its sign-off (`handover_open`, `from`), and
+an audit requested in the contract (sent / documents in, not cancelled, not a TEST) and not graded holds it
+(`audit_pending`, `PENDING_AUDITS_SQL`); an audit read that fails refuses the commit (`audits_unread`, 503), never "none
+pending". The card read 0 for a handover signed 2 days after the sign-off, and "no audit: full points" for one still being graded.
 
 ## 12. Performance invariants (2026-07-17 round-trip fix — don't regress these)
 The D1 data is tiny and sub-millisecond; console latency is Worker->D1 ROUND TRIPS. Pinned by

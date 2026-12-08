@@ -184,7 +184,7 @@ test("apiBonusCommit refuses on commitBlock BEFORE it writes anything, and the p
   const src = readFileSync(new URL("../src/worker.js", import.meta.url), "utf8");
   const i = src.indexOf("async function apiBonusCommit(");
   const body = src.slice(i, src.indexOf("\n/* ----------------------- feedback windows", i));
-  const blk = body.indexOf("commitBlock(HIST, cr.agency_id, TODAY(), prior.results || [], b.spanStart, b.spanEnd)");
+  const blk = body.indexOf("commitBlock(HIST, cr.agency_id, TODAY(), prior.results || [], b.spanStart, b.spanEnd, { pendingAudits: pendAud.results || [] })");
   assert.ok(blk > 0, "the commit asks commitBlock on the board schedule");
   assert.ok(blk < body.indexOf("INSERT INTO contract") && blk < body.indexOf("commitEvidence("), "before the evidence read and the writes");
   assert.match(body, /if \(blk\) return json\(blk, 409\);/);
@@ -206,5 +206,7 @@ test("commitBlock: one outcome per contract — a span overlapping a recorded ou
   assert.equal(blk.error, "already_scored"); assert.equal(blk.on, "2026-03-06");
   assert.equal(commitBlock(RAD, "SC-0045824", T, outs, "2026-03-07", "2026-11-14").error, "already_scored", "a day moved is the same contract");
   assert.equal(defaultScoreLeg(RAD, "SC-0045824", T, { outcomes: outs }).why, "ended", "nothing left unscored");
-  assert.equal(commitBlock(RAD, "SC-0045824", T, [{ span_start: "2025-01-01", span_end: "2025-08-01" }], "2026-03-06", "2026-11-14"), null, "an earlier contract's outcome blocks nothing");
+  // 25 Nov: past the HON handover window of the 14 Nov sign-off (8 Dec 2026, Miguel: "Block until both are in")
+  assert.equal(commitBlock(RAD, "SC-0045824", "2026-11-25", [{ span_start: "2025-01-01", span_end: "2025-08-01" }], "2026-03-06", "2026-11-14"), null, "an earlier contract's outcome blocks nothing");
+  assert.equal(commitBlock(RAD, "SC-0045824", T, [{ span_start: "2025-01-01", span_end: "2025-08-01" }], "2026-03-06", "2026-11-14").error, "handover_open", "inside the window it waits");
 });

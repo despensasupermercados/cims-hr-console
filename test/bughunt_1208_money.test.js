@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { commitBlock } from "../src/scorequeue.js";
 import { gatherAuto } from "../src/score_auto.js";
+import { readFileSync } from "node:fs";
 
 const T = "2026-12-08";
 const L = (o) => ({ sc: "SC-1", ours: true, is_current: false, source: "registry", offSource: "tdg", ...o });
@@ -48,4 +49,20 @@ test("Ray's answer to a window opened before this contract's sign-on is the prev
   const r = await gatherAuto(env, { sc: "SC-1", ship: "Quantum of the Seas", signOn: "2026-10-25", signOff: "2027-05-25", crewName: "Ryan Marto", today: "2026-11-10" }, { engine: "none" });
   assert.ok((r.evidence || []).some((n) => /answers the window opened 2026-09-20, before this contract/.test(n.text)), "listed as earlier feedback");
   assert.equal(r.sliders.sAcc, undefined, "not this contract's order accuracy");
+});
+
+// Miguel, 8 Dec 2026 ("Block until both are in"): the commit waits for the HON handover window (sign-off + 10 days) and for an
+// audit requested in the contract to be graded.
+test("the commit waits for the handover window: Edge off 30 Nov is committed from 11 Dec", () => {
+  assert.deepEqual(commitBlock([APEX, EDGE], "SC-1", "2026-12-08", [{ span_start: "2025-11-01", span_end: "2026-05-20" }], "2026-07-01", "2026-11-30"), { error: "handover_open", off: "2026-11-30", from: "2026-12-11" });
+  assert.equal(commitBlock([APEX, EDGE], "SC-1", "2026-12-10", [{ span_start: "2025-11-01", span_end: "2026-05-20" }], "2026-07-01", "2026-11-30").error, "handover_open", "the 10th day is still inside");
+  assert.equal(commitBlock([APEX, EDGE], "SC-1", "2026-12-11", [{ span_start: "2025-11-01", span_end: "2026-05-20" }], "2026-07-01", "2026-11-30"), null);
+  assert.equal(commitBlock([APEX], "SC-1", "2026-05-25", [], "2025-11-01", "2026-05-20"), null, "a contract ending before HON_FROM (1 Nov 2026) keeps Rolando's answer: no wait");
+});
+test("the commit waits for an audit requested in the contract and not graded yet", () => {
+  const pend = { pendingAudits: [{ requested_at: "2026-11-20T09:00:00Z", ship: "Edge" }] };
+  assert.deepEqual(commitBlock([APEX, EDGE], "SC-1", "2026-12-15", [{ span_start: "2025-11-01", span_end: "2026-05-20" }], "2026-07-01", "2026-11-30", pend), { error: "audit_pending", on: "2026-11-20", ship: "Edge" });
+  assert.equal(commitBlock([APEX, EDGE], "SC-1", "2026-12-15", [{ span_start: "2025-11-01", span_end: "2026-05-20" }], "2026-07-01", "2026-11-30", { pendingAudits: [{ requested_at: "2026-06-10", ship: "Apex" }] }), null, "an audit of another contract does not hold this one");
+  const W = readFileSync(new URL("../src/worker.js", import.meta.url), "utf8");
+  assert.match(W, /if \(!pendAud\) return json\(\{ error: "audits_unread" \}, 503\);/, "an audit read that fails is a refusal, never 'none pending'");
 });
