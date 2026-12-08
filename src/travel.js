@@ -33,6 +33,25 @@ export function closedMonths(today, year) {
   return Math.max(0, m - 1);
 }
 
+// THE WORKBOOK'S OWN AGE (8 Dec 2026 review). A closed month counts for the budget only once Rita's workbook was loaded AFTER
+// it ended: on 8 Dec 2026 the 2026 workbook was last loaded on 13 Oct, so October (9 rows, $1,762) and November (1 row) read as
+// closed $15,000 months and the hero said "$56,540 under budget". `loadedAt` is the year's last load (ISO); none = no cap.
+export function coveredMonths(today, year, loadedAt) {
+  const c = closedMonths(today, year);
+  return loadedAt ? Math.min(c, closedMonths(String(loadedAt).slice(0, 10), year)) : c;
+}
+// The last load of each year's workbook, from data_log (applyTravelYear writes "travel_expense (<year>, by …)"; the seed's
+// "(2025 history …)" and the agent's "(2025 shoreside …)" rows are loads too) → { 2026: "2026-10-13T10:47:55Z", … }
+export function workbookLoads(rows) {
+  const out = {};
+  for (const r of rows || []) {
+    const m = /^travel_expense \((\d{4})/.exec(String(r.source || ""));
+    if (!m || !r.at) continue;
+    if (!out[m[1]] || r.at > out[m[1]]) out[m[1]] = r.at;
+  }
+  return out;
+}
+
 export function monthNum(name) { return MONTHS[String(name || "").toUpperCase().trim()] || null; }
 
 function legOf(headerCell) {

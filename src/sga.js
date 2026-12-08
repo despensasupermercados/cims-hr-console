@@ -37,7 +37,9 @@ const up = (v) => txt(v).toUpperCase();
 // refs read ADV-2026-09-32-01, found 15 Oct 2026 when the February workbook staged as September), the SGA number, the row.
 // The MONTH of a bill comes from the file's name ("DG3 SGA EXCEL FEBRUARY 2026.xlsx", "MARCH'26") or its month folder —
 // sgaPeriodOf — never from the ref.
-export const REF_RE = /^([A-Z]{2,4})-(\d{4})-(\d{2})-(\d+[A-Z]?)-(\d{2})$/;
+// The middle group is TDG's client code, two digits until September 2026, three from October ("ADV-2026-010-40-01": every
+// October line lost its ref, ship code and row number on the 8 Dec 2026 review).
+export const REF_RE = /^([A-Z]{2,4})-(\d{4})-(\d{2,3})-(\d+[A-Z]?)-(\d{2})$/;
 const MONTH_WORDS = { JAN: 1, JANUARY: 1, FEB: 2, FEBRUARY: 2, MAR: 3, MARCH: 3, APR: 4, APRIL: 4, MAY: 5, JUN: 6, JUNE: 6, JUL: 7, JULY: 7, AUG: 8, AUGUST: 8,
   SEP: 9, SEPT: 9, SEPTEMBER: 9, OCT: 10, OCTOBER: 10, NOV: 11, NOVEMBER: 11, DEC: 12, DECEMBER: 12 };
 // A month is one of TDG's spellings, whole — never "any word that starts with MAR" (27 Oct 2026: the prefix rule read
@@ -52,7 +54,9 @@ export function sgaPeriodFromName(name) {
   const tail = /sga[\s_]*excel/i.test(base) ? base.slice(base.search(/sga[\s_]*excel/i)) : base;
   // the year ends where the digits end: "NOVEMBER 2026_REVISED" (an underscore is a word character, so \b never matched
   // there and the file had no period — ignored by mail, refused on Upload; 16 Nov 2026).
-  const re = /([A-Za-z]{3,9})[\s_]*'?[\s_]*(\d{4}|\d{2})(?![0-9])/g;
+  // between the month and the year: spaces / underscores and at most one of ' ’ - . ("OCTOBER’2026" from a phone, "OCT. 2026",
+  // "OCTOBER-2026": no period, so the mail intake ignored the bill as no workbook — 8 Dec 2026 review)
+  const re = /([A-Za-z]{3,9})[\s_]*['’.\-]?[\s_]*(\d{4}|\d{2})(?![0-9])/g;
   for (const src of tail === base ? [base] : [tail, base]) {
     re.lastIndex = 0;
     let m;
@@ -167,7 +171,12 @@ export function parseSgaManning(rows, period = {}) {
   if (!h) return { meta: sgaManningMeta(rows || []), records: [], others: [], grand_total: null, error: "no_header" };
   const meta = sgaManningMeta(rows);
   const records = [], others = [];
-  let brand = null, grand = null;
+  let brand = null, grand = null, subtotal = null;
+  // BELOW THE SUBTOTAL (8 Dec 2026): October 2026's bill reads lines + the bank charge = SUBTOTAL $78,331.31, then "Less:
+  // Overpayment September 2026 SGA -76,061.94" and "Bank Charge September 2026 SGA 15.00", GRAND TOTAL $2,284.37. The lines
+  // were compared with the GRAND TOTAL, so a whole bill was held as "$76,046.94 too much" for 15 days. Rows between SUBTOTAL
+  // and GRAND TOTAL are TDG's adjustments: kept with their own words, never a crew line.
+  const adjustments = [];
   // A COST COLUMN THE CONSOLE DOES NOT KNOW (16 Nov 2026). TDG's AMOUNT is the line's total; the cost columns read by their
   // header must add up to it (every line of the 15 bills July 2025 – September 2026 does, to the cent). A new or renamed
   // column was dropped in silence while the bill still "reconciled" (AMOUNT is read on its own): the month's categories
@@ -184,11 +193,29 @@ export function parseSgaManning(rows, period = {}) {
     const sb = sectionBrand(first);
     if (sb && /VESSELS/.test(up(first))) { brand = sb; continue; }
     // the GRAND TOTAL row ends the table: its last number is TDG's total; the rows after it are signatures
-    if (/GRAND TOTAL/.test(r.map(up).join(" "))) { grand = lastNum(r); break; }
+    const joined = r.map(up).join(" ");
+    if (/GRAND TOTAL/.test(joined)) { grand = lastNum(r); break; }
+    if (/(^| )SUB ?TOTAL( |$)/.test(joined)) { subtotal = lastNum(r); continue; }
+    if (subtotal != null) {
+      const label = txt(r.map(txt).find((x) => x && !isNumCell(x)) || "");
+      const amt = lastNum(r);
+      if (label && amt) adjustments.push({ label, amount: amt });
+      continue;
+    }
     const ref = txt(r[h.refCol]);
     const m = REF_RE.exec(ref);
     const name = txt(h.nameCols.map((j) => r[j]).find((x) => txt(x)));
-    const amount = h.amountCol >= 0 ? num(r[h.amountCol]) : null;
+    // AMOUNT is a merged header too: October 2026's sits two cells left of its numbers, so every line read blank and fell
+    // back to the sum of its columns — the unknown-column guard could never fire. The cell under it, else the first number
+    // up to three cells right of it under a BLANK header (the merged cell's span; a column with a header of its own is a
+    // cost column, known or not — 8 Dec 2026 review).
+    const amount = h.amountCol >= 0 ? (() => {
+      for (let j = h.amountCol; j <= h.amountCol + 3; j++) {
+        if (j > h.amountCol && txt(head[j])) continue;
+        const x = r[j]; if (x !== "" && x != null && isNumCell(x)) return num(x);
+      }
+      return 0;
+    })() : null;
     if (/^OTHERS?$/.test(up(first))) {
       // "OTHERS  Bank Charge - August 2026 SGA  15.00": a line that is nobody's; the amount is the row's last number
       const label = txt(r.map(txt).find((x) => x && !/^OTHERS?$/i.test(x) && !isNumCell(x)) || "Others");
@@ -214,7 +241,7 @@ export function parseSgaManning(rows, period = {}) {
     }
   }
   const unknown_cols = Object.keys(extra).map((j) => ({ header: txt(head[j]), total: Math.round(extra[j] * 100) / 100 })).filter((x) => x.total !== 0);
-  return { meta, records, others, grand_total: grand, cols_off: colsOff, cols_gap: Math.round(colsGap * 100) / 100, unknown_cols };
+  return { meta, records, others, grand_total: grand, subtotal, adjustments, cols_off: colsOff, cols_gap: Math.round(colsGap * 100) / 100, unknown_cols };
 }
 
 // The training sheet ("2026 SUMMARY TRAINREL"): blocks headed by a year cell, then month rows, then TOTAL.
