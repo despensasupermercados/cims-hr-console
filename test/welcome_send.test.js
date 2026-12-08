@@ -26,6 +26,7 @@ function setup(mailOk = true) {
   d.exec("CREATE TABLE activity_log (id TEXT PRIMARY KEY, user_id TEXT, action TEXT, detail TEXT, at TEXT)");
   d.exec("CREATE TABLE app_setting (k TEXT PRIMARY KEY, v TEXT)");
   d.exec("INSERT INTO crew VALUES ('c1','SC-1','Archie','Corpin',NULL,'archie@gmail.com',NULL), ('c3','SC-3','Two','Days',NULL,'two@gmail.com',NULL), ('c4','SC-4','Three','Days',NULL,'three@gmail.com',NULL), ('c7','SC-7','No','Mail',NULL,NULL,NULL)");
+  d.exec("ALTER TABLE crew ADD COLUMN redacted INTEGER DEFAULT 0");   // as production's crew (Hide card); the senders skip a hidden crew
   const stmt = (sql, args = []) => ({ bind: (...a) => stmt(sql, a), all: async () => ({ results: d.prepare(sql).all(...args) }),
     first: async () => d.prepare(sql).get(...args) ?? null, run: async () => ({ meta: { changes: d.prepare(sql).run(...args).changes } }) });
   const env = { DB: { prepare: (s) => stmt(s), batch: async (st) => { const o = []; for (const x of st) o.push(await x.run()); return o; } } };

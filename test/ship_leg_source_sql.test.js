@@ -12,7 +12,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  legsFromCounter, fetchCurrentAssignments, fetchRecentSignoffs, fetchRecordedSignoffs,
+  legsFromCounter, fetchCurrentAssignments, fetchRecentSignoffs, fetchRecordedSignoffs, mergeBoardLegs,
   fetchOpenAssignments, boardLegsFromDb, fetchRegistryRows, fetchCounterKeys, fetchContractEdits, fetchVesselBrands,
 } from "../src/ship_leg_source.js";
 
@@ -226,4 +226,17 @@ test("Rita's sign-off keyed on the file's embark reaches the Counter contract wi
   assert.equal(rec["SC-G|2026-04-05"], "2026-11-05", "two days apart: the same contract");
   assert.equal(rec.sources["SC-G|2026-04-05"].offSource, "rita");
   assert.equal(rec["SC-F|2026-04-05"], undefined, "sixteen days apart: another contract's edit");
+});
+
+// BUG HUNT 8 DEC 2026: the card's ON-date tick reaches the schedule, so the welcome can tell a plan from a confirmed sign-on
+test("8 Dec: an in-force card carries Rita's ON-date tick into the schedule (onConfirmed)", async () => {
+  const d = db();
+  const env = envFor(d);
+  const cur = await fetchCurrentAssignments(env, TODAY);
+  assert.deepEqual(cur.map((r) => [r.sc, r.on_date_conf]), [["SC-1", 0]]);
+  const legs = mergeBoardLegs([], cur, TODAY, []);
+  assert.equal(legs.find((l) => l.sc === "SC-1").onConfirmed, false);
+  d.prepare("UPDATE assignment SET on_date_conf=1").run();
+  const legs2 = mergeBoardLegs([], await fetchCurrentAssignments(env, TODAY), TODAY, []);
+  assert.equal(legs2.find((l) => l.sc === "SC-1").onConfirmed, true);
 });

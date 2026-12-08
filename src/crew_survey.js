@@ -131,14 +131,21 @@ export const firstWord = (s) => String(s || "").trim().split(/\s+/)[0] || "";
 // The contracts the daily run asks: ENDED on the board (TDG's debark, Rita's typed date or a reliever's card — a projected
 // sign-off that passed is overdue, still aboard, never asked), never a training visit, ended SURVEY_DELAY_DAYS or more
 // before today, within the catch-up window, and never before the day the switch went on. One per contract (sc + sign-on).
+// A TRANSFER IS ONE CONTRACT (§10j, 21 days): a leg the same crew follows with another leg within SURVEY_TRANSFER_DAYS of its
+// sign-off is not the end of a contract — "Welcome home" to a crew moving ship to ship (8 Dec 2026 review). A visit is no leg.
+export const SURVEY_TRANSFER_DAYS = 21;
 export function surveyDue(legs, today, since) {
   const lo = [addDays(today, -SURVEY_CATCHUP_DAYS), iso(since) || "0000-00-00"].sort().pop();
+  const all = Array.isArray(legs) ? legs : [];
   const seen = new Set(), out = [];
-  for (const l of Array.isArray(legs) ? legs : []) {
+  for (const l of all) {
     if (!l || !l.sc || l.is_current || l.ours === false || l.visit || !iso(l.on) || !iso(l.off)) continue;
     if (!["tdg", "rita", "card"].includes(l.offSource)) continue;
     const off = iso(l.off);
     if (off > addDays(today, -SURVEY_DELAY_DAYS) || off < lo) continue;
+    const next = all.some((n) => n && n !== l && n.sc === l.sc && !n.visit && iso(n.on) && iso(n.on) > iso(l.on) && iso(n.on) <= addDays(off, SURVEY_TRANSFER_DAYS)
+      && !(iso(n.off) && iso(n.off) <= off));   // a leg that ends before this one does is no successor
+    if (next) continue;
     const k = l.sc + "|" + iso(l.on);
     if (seen.has(k)) continue;
     seen.add(k);

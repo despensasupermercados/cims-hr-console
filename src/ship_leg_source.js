@@ -89,7 +89,7 @@ export const legsFromShipLeg = legsFromCounter;
 // "one crew can be in 2 ships" — travellers and jumpers; a second ship is never collapsed away).
 export async function fetchCurrentAssignments(env, today) {
   const { results } = await env.DB.prepare(
-    `SELECT a.id, a.sign_on, a.planned_sign_off, a.on_port_seed, a.off_port_seed,
+    `SELECT a.id, a.sign_on, a.planned_sign_off, a.on_port_seed, a.off_port_seed, a.on_date_conf,
             COALESCE(v.name, a.vessel_name) AS ship, v.brand AS brand,
             c.id AS crew_id, c.agency_id AS sc, c.first_name, c.last_name,
             TRIM(COALESCE(c.first_name,'') || ' ' || COALESCE(c.last_name,'')) AS crew_name
@@ -190,6 +190,7 @@ export function mergeBoardLegs(shipLegRows, assignmentRows, today, endedRows) {
       crew_id: a.crew_id || null,
       source: "assignment",
       assignment_id: a.id || null,   // which projection placed them here: the card acts on this
+      onConfirmed: a.on_date_conf == null ? null : !!a.on_date_conf,   // Rita ticked the card's ON date (the welcome reads it)
     };
     if (a.on_port_seed) o.embark = a.on_port_seed;   // honest nulls: no homeport guess here
     if (a.off_port_seed) o.disembark = a.off_port_seed;

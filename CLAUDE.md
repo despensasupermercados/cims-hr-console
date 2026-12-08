@@ -1195,16 +1195,6 @@ download link. An earlier "keep the six" answer is superseded — never attach f
   + `welcome_auto_since`): OFF until switched on, and switching on never emails a contract that started before that day. The
   missing training / day-7 / day-15 / SOP / booking links block nothing: no link = no button ("Rita sends you a time").
   Pinned by `test/crew_hub.test.js`, `test/welcome_email.test.js`, `test/welcome_send.test.js`.
-  **A card dated by default is not an embark; once per contract is per SHIP** (8 Dec 2026, Ida Purnama). The import's
-  earmark card for a TDG earmark (`createEarmarkCard`) is dated the printer's sign-off, else TODAY: on Xcel (no embark date
-  on the seat) that was 6 Dec, the day it was made, and two hours later the run welcomed him aboard Xcel, to
-  xc_printer@celebrity.com and his own address, though nobody had said he embarked. The daily run now HOLDS a card made on
-  or after its own sign-on day until Rita confirms the date (`on_date_conf`), moves it to a later day, or TDG's file dates it
-  (`datedByDefault`, the run's `held` list; the schedule is untouched; Rita's manual send is unchanged). And the welcome
-  within `ABSORB_DAYS` that makes a contract "already welcomed" must be on the SAME ship (`welcome_send.ship`,
-  migrations/0045 + `WELCOME_ALTERS` in the guard; a row written before it reads its ship from its activity_log line, and a
-  row whose ship cannot be read still counts): the Xcel row of 6 Dec would have swallowed his real Getaway welcome of 9 Dec.
-  Pinned by `test/bughunt_1208_welcome.test.js`.
 - **THE CREW VIEW — Data › Crew view** (Miguel, 19 Oct 2026: "I wanna make sure I know what the crew is seeing";
   "impersonating a crew .. rita can chose the person .. and then it can see audit the information"). Rita picks anyone (or one
   example per case: aboard with a contract number, aboard with no count on record, just signed on, Azamara, between
@@ -1920,6 +1910,32 @@ Score Card — read only —, the upload review / profile / dashboard), every fi
 - **The budget counts a closed month only once Rita's workbook covers it** (`coveredMonths`, `workbookLoads` over data_log):
   on 8 Dec 2026 the 2026 workbook was last loaded 13 Oct, so October and November read as closed $15,000 months and the hero
   said "$56,540 under budget". The Travel tab and the dashboard say "workbook as of <date>: Oct–Nov not in it yet".
+
+**The crew emails** (pinned by `test/review_1023_hub.test.js`, `test/crew_survey.test.js`, `test/projection.test.js`,
+`test/ship_leg_source_sql.test.js` — the "8 Dec" tests):
+- **A card's sign-on is a plan until Rita ticks it.** On 6 Dec 2026 Ida Purnama was emailed "Welcome aboard Xcel" at the ship's
+  mailbox and his own, eight days after he signed off Xcel: the upload's TDG-earmark card had no printer date to follow and
+  started "today", the board read it aboard (TDG earmarks him there), the 07:00 run welcomed it. Now (1) **the upload never
+  dates a card today**: `createProjection` with `requireFollow` (the import's `createEarmarkCard`) refuses `no_date_to_follow`
+  and the apply sentence names them ("place them on the board"); Rita's own drop, bench tap and Add crew keep today; (2)
+  **a contract only Rita's card holds is welcomed by itself once its ON date is confirmed** (`assignment.on_date_conf` →
+  leg `onConfirmed`, `welcomeDue`; 23 of the 24 open cards carried the tick that day); the profile's button sends any.
+- **One survey per contract as the schedule sees one**: a survey within `ABSORB_DAYS` of the sign-on is that contract's
+  (`askedFor`, in the run and in `invite`, so Send anyway too) — Anthony Rey Batadlan was invited twice for one Voyager
+  contract when TDG moved his embark 16 → 14 Apr; the reason Rita recorded (`contract_end`) is matched the same way; **a
+  transfer is not asked** (another leg of the same crew starting within 21 days of the sign-off, never a visit).
+- **The welcome's same-contract window is at least its late window** (`WELCOME_LATE_DAYS` = 10): a welcome on the card's
+  date and a TDG embark 8–10 days later was two welcomes.
+- **...and on the same SHIP** (`welcome_send.ship`, migrations/0045 + `WELCOME_ALTERS` through `addColumn` in the guard;
+  pinned by `test/bughunt_1208_welcome.test.js`): the wrong Xcel welcome of 6 Dec sat three days before Purnama's Getaway
+  card (9 Dec), so once Rita ticks that date the any-ship window would have swallowed his real welcome. A welcome inside the
+  window on another ship is another contract; a row written before the column reads its ship from its activity_log line
+  (all 18 production rows have one); a row whose ship cannot be read still counts as the same contract.
+- **A crew Rita hid (Hide card, `crew.redacted`) is emailed by nothing** — the survey and the welcome had no check (the
+  auto-send, house pass and GSM paths did); the run skips them without a failure row.
+- Left as designed: the reliever's handover pass is keyed by the outgoing's sign-off, so a moved date sends the reliever the
+  new one (John Aquitania, 7 and 14 Nov); Lanuza's survey of 2 Dec was right (Rita's 29 Nov sign-off, Macay aboard Adventure
+  from that day; TDG's file had not caught up).
 
 ## 12. Performance invariants (2026-07-17 round-trip fix — don't regress these)
 The D1 data is tiny and sub-millisecond; console latency is Worker->D1 ROUND TRIPS. Pinned by
