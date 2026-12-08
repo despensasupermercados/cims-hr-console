@@ -13,7 +13,7 @@ import { mapRows, diffCrew, storableStatus } from "./crewimport.js";
 import { ICO_B64, PNG180_B64, PNG512_B64 } from "./icons.js";
 import { composeStatement } from "./statement.js";
 import { crewDeployment } from "./deploy.js";
-import { parseTravelSheets, summarize as travelSummarize, closedMonths, TRAVEL_BUDGET_MO, monthNum, TRAVEL_SHEET_RE } from "./travel.js";
+import { parseTravelSheets, summarize as travelSummarize, closedMonths, coveredMonths, workbookLoads, TRAVEL_BUDGET_MO, monthNum, TRAVEL_SHEET_RE } from "./travel.js";
 import { annotateTravel, unmatchedTravel, travelRowsFor, buildCrewIndex, matchTravelName, clientFromBill } from "./travel_match.js";
 import { pickSgaSheets, parseSgaManning, parseSgaTraining, parseSgaSummary, summarizeSga, sgaPeriodOf, sgaPeriodFromName, SGA_COL_KEYS } from "./sga.js";
 import { archiveKey, sourceRecord, safeName, SOURCE_COLS } from "./sga_archive.js";
@@ -1569,19 +1569,24 @@ async function apiTravel(env, url) {
   if (kind) { where.push("kind=?"); bind.push(kind); }
   if (where.length) sql += " WHERE " + where.join(" AND ");
   sql += " ORDER BY year DESC, month, crew_name";
-  const [rowsRes, yearsRes, crewRes, ackRes, billRes] = await Promise.all([
+  const [rowsRes, yearsRes, crewRes, ackRes, billRes, loadRes] = await Promise.all([
     env.DB.prepare(sql).bind(...bind).all(),
     env.DB.prepare("SELECT DISTINCT year FROM travel_expense ORDER BY year DESC").all(),
     env.DB.prepare("SELECT agency_id, first_name, last_name FROM crew").all(),
     env.DB.prepare("SELECT key, label, ack_by, ack_at FROM travel_ack ORDER BY ack_at DESC").all().catch(() => ({ results: [] })),
     // the brand TDG billed each person under, per month — the cruise line of a ledger row with no ship (clientFromBill)
     env.DB.prepare("SELECT year, month, crew_name, brand FROM sga_line WHERE brand IS NOT NULL AND brand<>''").all().catch(() => ({ results: [] })),
+    // when each year's workbook was last loaded: a month after that is not closed for the budget (coveredMonths)
+    env.DB.prepare("SELECT source, MAX(at) AS at FROM data_log WHERE source LIKE 'travel_expense (%' GROUP BY source").all().catch(() => ({ results: [] })),
   ]);
+  const loads = workbookLoads(loadRes.results);
   const records = clientFromBill(annotateTravel(rowsRes.results, crewRes.results), billRes.results || [], crewRes.results);
   const years = yearsRes.results.map(r => r.year);
   const today = TODAY(); // the DATA basis (UTC), like the dashboard — test/date_basis.test.js
-  const closed = Object.fromEntries(years.map((y) => [y, closedMonths(today, y)]));
-  return json({ years, today, closed, budgetMo: TRAVEL_BUDGET_MO, summary: travelSummarize(records), records, unmatched: unmatchedTravel(records), acks: ackRes.results || [] });
+  const closed = Object.fromEntries(years.map((y) => [y, coveredMonths(today, y, loads[y])]));
+  // the months that ended but the workbook does not cover yet — the page says "workbook as of <date>" instead of a budget month
+  const workbookAsOf = Object.fromEntries(years.filter((y) => closed[y] < closedMonths(today, y)).map((y) => [y, String(loads[y]).slice(0, 10)]));
+  return json({ years, today, closed, workbookAsOf, budgetMo: TRAVEL_BUDGET_MO, summary: travelSummarize(records), records, unmatched: unmatchedTravel(records), acks: ackRes.results || [] });
 }
 // Needs a decision · Acknowledge / Undo (Miguel, 19 Oct 2026: "once acknowledge .. they should disappear"). The key names the
 // fact AND its figure (the page builds it), so a changed number is a new key and the row comes back. Audited. Not money (§1).
@@ -1650,6 +1655,9 @@ async function ensureSgaImpl(env) {
     env.DB.prepare("CREATE TABLE IF NOT EXISTS training_cost (id TEXT PRIMARY KEY, file_id TEXT, year INTEGER, month INTEGER, rental REAL DEFAULT 0, utilities REAL DEFAULT 0, hotel REAL DEFAULT 0, air REAL DEFAULT 0, other REAL DEFAULT 0, bank_charge REAL DEFAULT 0, total REAL, summary_only INTEGER DEFAULT 0)").run(),
     // `other` (15 Oct 2026, migrations/0027): TDG's OTHER / PORT AGENT EXPENSE column. Same wave; a table that has it answers with an error we ignore.
     addColumn(env, "ALTER TABLE sga_line ADD COLUMN other REAL DEFAULT 0"),
+    // TDG's SUBTOTAL and the adjustments below it (8 Dec 2026, migrations/0044): October 2026 credits September's overpayment
+    addColumn(env, "ALTER TABLE sga_file ADD COLUMN subtotal REAL"),
+    addColumn(env, "ALTER TABLE sga_file ADD COLUMN adjust_json TEXT"),
     // the bill's MONTHLY SUMMARY sheet (15 Oct 2026, migrations/0028): one row per month, the whole SGA by category
     env.DB.prepare("CREATE TABLE IF NOT EXISTS sga_summary (id TEXT PRIMARY KEY, file_id TEXT, year INTEGER, month INTEGER, " + SGA_COL_KEYS.map((k) => k + " REAL DEFAULT 0").join(", ") + ", training REAL DEFAULT 0, settlement REAL DEFAULT 0, total REAL, crew_total REAL)").run(),
   ]);
@@ -1665,7 +1673,7 @@ async function sgaStage(env, b) {
   // (February 2026 staged as September until 15 Oct 2026). A file that says no month is refused (the file says its own date, §10c).
   const period = sgaPeriodOf(b.name, b.path);
   if (!period) return { error: "no_period", detail: "The file name carries no month — expected 'DG3 SGA EXCEL <MONTH> <YEAR>.xlsx' (or the month folder's path)." };
-  const manning = pick.manning ? parseSgaManning(sheets[pick.manning], period) : { meta: { date: null, sgaNo: null }, records: [], others: [], grand_total: null };
+  const manning = pick.manning ? parseSgaManning(sheets[pick.manning], period) : { meta: { date: null, sgaNo: null }, records: [], others: [], grand_total: null, subtotal: null, adjustments: [] };
   if (manning.error) return { error: "no_header", detail: "SUMMARY MANNING has no REF. NO. header row the console can read." };
   const summaryOnly = !pick.manning;
   const summaryRows = pick.summary ? parseSgaSummary(sheets[pick.summary]) : [];
@@ -1677,12 +1685,22 @@ async function sgaStage(env, b) {
   const unmatched = lines.filter((l) => !l.agency_id).map((l) => ({ crew_name: l.crew_name, vessel: l.vessel, amount: l.amount, how: l.match }));
   const sum = summarizeSga(lines);
   const prior = (await env.DB.prepare("SELECT id, file_name, sga_no, loaded_at, rows, total FROM sga_file WHERE year=? AND month=? ORDER BY loaded_at DESC LIMIT 1").bind(period.year, period.month).first().catch(() => null)) || null;
-  return { period, meta: manning.meta, lines, others: manning.others, grand_total: manning.grand_total, summary: sum, training, unmatched, prior, sheets: pick,
+  // THE LINES ADD UP TO THE SUBTOTAL; the adjustments below it to the GRAND TOTAL (8 Dec 2026: October 2026's bill credits
+  // September's overpayment below its SUBTOTAL — held 15 days as "does not reconcile"). A bill with no SUBTOTAL row: the
+  // lines against the GRAND TOTAL, as before.
+  const adjustments = manning.adjustments || [];
+  const adjTotal = adjustments.reduce((a, x) => a + (x.amount || 0), 0);
+  const othersTotal = manning.others.reduce((a, o) => a + (o.amount || 0), 0);
+  const target = manning.subtotal != null ? manning.subtotal : manning.grand_total;
+  return { period, meta: manning.meta, lines, others: manning.others, grand_total: manning.grand_total, subtotal: manning.subtotal ?? null, adjustments, summary: sum, training, unmatched, prior, sheets: pick,
     summaryOnly, summaryRows, summaryThisMonth: thisMonth,
-    // TDG's grand total against the rows: a gap is a parsing miss or a row the sheet hides — said, never silently accepted
-    reconciles: manning.grand_total == null ? null : Math.abs((sum.total + manning.others.reduce((a, o) => a + (o.amount || 0), 0)) - manning.grand_total) < 0.05,
-    // the summary sheet's crew total for this month against the manning sheet's GRAND TOTAL — the two sheets of one bill must agree
-    summaryAgrees: thisMonth && manning.grand_total != null ? Math.abs(thisMonth.crew_total - manning.grand_total) < 0.05 : null,
+    // TDG's total against the rows: a gap is a parsing miss or a row the sheet hides — said, never silently accepted. With a
+    // SUBTOTAL, the adjustments must also take it to the GRAND TOTAL: a row below it the console did not read is a gap too.
+    reconciles: target == null ? null : Math.abs((sum.total + othersTotal) - target) < 0.05
+      && (manning.subtotal == null || manning.grand_total == null || Math.abs(manning.subtotal + adjTotal - manning.grand_total) < 0.05),
+    // the summary sheet's crew total for this month against the manning sheet's crew total (the SUBTOTAL when the bill has
+    // one) — the two sheets of one bill must agree
+    summaryAgrees: thisMonth && target != null ? Math.abs(thisMonth.crew_total - target) < 0.05 : null,
     // the cost columns read by header against each line's AMOUNT: a gap is a column the console does not know (sga.js)
     colsOff: manning.cols_off || 0, colsGap: manning.cols_gap || 0, unknownCols: manning.unknown_cols || [] };
 }
@@ -1693,7 +1711,7 @@ async function apiSgaImport(request, env, session) {
   if (st.error) return json({ error: st.error, detail: st.detail }, 400);
   const trMonths = st.training.filter((t) => !t.summary_only);
   if (b.dryRun) {
-    return json({ dryRun: true, period: st.period, meta: st.meta, rows: st.lines.length, total: st.summary.total, grand_total: st.grand_total, reconciles: st.reconciles,
+    return json({ dryRun: true, period: st.period, meta: st.meta, rows: st.lines.length, total: st.summary.total, grand_total: st.grand_total, subtotal: st.subtotal, adjustments: st.adjustments, reconciles: st.reconciles,
       byBrand: st.summary.byBrand, byCat: st.summary.byCat, others: st.others, training: st.training, trainingMonths: trMonths.length, unmatched: st.unmatched, prior: st.prior, sheets: st.sheets,
       summaryOnly: st.summaryOnly, summaryMonths: st.summaryRows.length, summaryThisMonth: st.summaryThisMonth, summaryAgrees: st.summaryAgrees,
       colsOff: st.colsOff, colsGap: st.colsGap, unknownCols: st.unknownCols });
@@ -1705,8 +1723,10 @@ function sgaGap(st) {
   const lines = Math.round((st.summary.total || 0) * 100) / 100;
   const others = Math.round(st.others.reduce((a, o) => a + (o.amount || 0), 0) * 100) / 100;
   const grand = st.grand_total == null ? null : Math.round(st.grand_total * 100) / 100;
-  return { year: st.period.year, month: st.period.month, lines_total: lines, others, grand_total: grand,
-    gap: grand == null ? null : Math.round((grand - lines - others) * 100) / 100, rows: st.lines.length,
+  const sub = st.subtotal == null ? null : Math.round(st.subtotal * 100) / 100;
+  const target = sub != null ? sub : grand;   // the lines answer to the SUBTOTAL when the bill has one
+  return { year: st.period.year, month: st.period.month, lines_total: lines, others, grand_total: grand, subtotal: sub, adjustments: (st.adjustments || []).slice(0, 6),
+    gap: target == null ? null : Math.round((target - lines - others) * 100) / 100, rows: st.lines.length,
     cols_off: st.colsOff || 0, cols_gap: st.colsGap || 0, unknown_cols: (st.unknownCols || []).slice(0, 6) };
 }
 // The ONE path that loads a month of the bill — the Upload page and the SharePoint sync both come here (§10j).
@@ -1766,16 +1786,18 @@ async function applySgaWorkbook(env, b, st, by, source) {
   // the same batch as the file row that makes the new ones current
   if (!st.summaryOnly) tail.push(env.DB.prepare("DELETE FROM sga_line WHERE year=? AND month=? AND file_id<>?").bind(st.period.year, st.period.month, fileId));
   // rows = 0 marks a summary-only load: /api/sga never lets it hide a month's lines (the latest file WITH rows serves them)
-  tail.push(env.DB.prepare("INSERT INTO sga_file (id, year, month, sga_no, sga_date, file_name, file_hash, rows, total, grand_total, training_months, loaded_by, loaded_at, source) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-    .bind(fileId, st.period.year, st.period.month, st.meta.sgaNo || null, st.meta.date || null, b.name || null, b.hash || null, st.lines.length, st.summaryOnly ? null : st.summary.total, st.grand_total, trMonths.length, by, now, source || "upload"));
+  const adj = st.adjustments && st.adjustments.length ? JSON.stringify(st.adjustments) : null;
+  tail.push(env.DB.prepare("INSERT INTO sga_file (id, year, month, sga_no, sga_date, file_name, file_hash, rows, total, grand_total, training_months, loaded_by, loaded_at, source, subtotal, adjust_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+    .bind(fileId, st.period.year, st.period.month, st.meta.sgaNo || null, st.meta.date || null, b.name || null, b.hash || null, st.lines.length, st.summaryOnly ? null : st.summary.total, st.grand_total, trMonths.length, by, now, source || "upload", st.subtotal ?? null, adj));
   for (let i = 0; i < stmts.length; i += 100) await env.DB.batch(stmts.slice(i, i + 100));
   // the tail's LAST 100 statements — the DELETE and the file row among them — are ONE batch
   const cut = Math.max(0, tail.length - 100);
   for (let i = 0; i < cut; i += 100) await env.DB.batch(tail.slice(i, Math.min(i + 100, cut)));
   await env.DB.batch(tail.slice(cut));
   await logData(env, "sga (" + st.period.year + "-" + String(st.period.month).padStart(2, "0") + ", SGA " + (st.meta.sgaNo || "?") + ", by " + by + (source && source !== "upload" ? ", " + source : "") + ")", st.lines.length,
-    (st.summaryOnly ? "SUMMARY ONLY (no manning sheet): " : (st.prior ? "replaced " : "loaded ") + st.lines.length + " lines, $" + st.summary.total + ", ") + "summary " + smWritten + " months, training " + trMonths.length + " months" + (st.reconciles === false ? " — DOES NOT reconcile with TDG's grand total" : "") + (st.summaryAgrees === false ? " — the summary sheet DISAGREES with the manning sheet" : ""));
-  return { ok: true, period: st.period, applied: st.lines.length, summary_only: st.summaryOnly, summary_written: smWritten, summary_agrees: st.summaryAgrees, training: trMonths.length, training_written: trWritten, total: st.summaryOnly ? null : st.summary.total, grand_total: st.grand_total, reconciles: st.reconciles, replaced: !!st.prior, unmatched: st.unmatched.length, file_id: fileId };
+    (st.summaryOnly ? "SUMMARY ONLY (no manning sheet): " : (st.prior ? "replaced " : "loaded ") + st.lines.length + " lines, $" + st.summary.total + ", ") + "summary " + smWritten + " months, training " + trMonths.length + " months" + (st.reconciles === false ? " — DOES NOT reconcile with TDG's grand total" : "") + (st.summaryAgrees === false ? " — the summary sheet DISAGREES with the manning sheet" : "")
+    + (st.adjustments && st.adjustments.length ? " — below TDG's subtotal: " + st.adjustments.map((x) => x.label + " " + x.amount).join("; ") : ""));
+  return { ok: true, period: st.period, applied: st.lines.length, summary_only: st.summaryOnly, summary_written: smWritten, summary_agrees: st.summaryAgrees, training: trMonths.length, training_written: trWritten, total: st.summaryOnly ? null : st.summary.total, grand_total: st.grand_total, subtotal: st.subtotal ?? null, adjustments: st.adjustments || [], reconciles: st.reconciles, replaced: !!st.prior, unmatched: st.unmatched.length, file_id: fileId };
 }
 
 // ---- SharePoint → console, automatic (src/sharepoint_sync.js, docs/SHAREPOINT_SYNC.md) ----
@@ -1804,6 +1826,13 @@ function syncDeps(env) {
       // ...and so does a bill whose cost columns do not add up to its lines' AMOUNT: a column the console does not know
       // (16 Nov 2026). Loaded as it is, the month's categories would be short by that column and nothing would say so.
       if (meta.holdUnreconciled && st.colsOff > 0) return { held: "unknown_column", ...sgaGap(st) };
+      // REVISED BEATS PLAIN ACROSS MAILS TOO (8 Dec 2026 review): the intake picks REVISED over plain inside one mail, but a
+      // plain copy of a month mailed AFTER its REVISED bill (another forward, a resend from the first thread) was a new file
+      // and replaced the revised month with the superseded one. Held for Rita; her Upload still loads it if she means it.
+      if (meta.holdUnreconciled && !/REVISED/i.test(String(meta.name || ""))) {
+        const cur = await env.DB.prepare("SELECT file_name FROM sga_file WHERE year=? AND month=? AND rows > 0 ORDER BY loaded_at DESC LIMIT 1").bind(st.period.year, st.period.month).first().catch(() => null);
+        if (cur && /REVISED/i.test(String(cur.file_name || ""))) return { held: "revised_on_file", revised: cur.file_name, ...sgaGap(st) };
+      }
       return applySgaWorkbook(env, b, st, meta.by, meta.source);
     },
     applyTravel: async (sheets, year, meta) => {
@@ -1834,16 +1863,18 @@ async function apiSharePointSync(env, session) {
   return json(report);
 }
 async function apiSharePointStatus(env) {
-  await Promise.all([ensureSpSync(env), ensureSpInbox(env), ensureMailIntake(env)]);
-  const [recentRes, inboxRes, mailRes] = await Promise.all([
+  await Promise.all([ensureSpSync(env), ensureSpInbox(env), ensureMailIntake(env), ensureMailRaw(env)]);
+  const [recentRes, inboxRes, mailRes, rawRes] = await Promise.all([
     env.DB.prepare("SELECT path, name, kind, year, month, status, detail, at FROM sp_sync ORDER BY at DESC LIMIT 20").all(),
     env.DB.prepare("SELECT status, COUNT(DISTINCT file_key) files, MAX(at) last_at FROM sp_inbox GROUP BY status").all(),
     env.DB.prepare("SELECT from_addr, subject, allowed, files_json, ignored_json, outcome, received_at FROM mail_intake ORDER BY received_at DESC LIMIT 10").all(),
+    // the mails stored before they are read (#401): one waiting or failed is said here (8 Dec 2026 review: it was invisible)
+    env.DB.prepare("SELECT key, from_addr, subject, state, attempts, received_at, note FROM mail_raw WHERE state <> 'done' ORDER BY received_at DESC LIMIT 10").all().catch(() => ({ results: [] })),
   ]);
   const inbox = { pending: 0, ok: 0, error: 0, last_at: null };
   for (const r of inboxRes.results) { inbox[r.status] = r.files; if (!inbox.last_at || r.last_at > inbox.last_at) inbox.last_at = r.last_at; }
   return json({ configured: syncConfigured(env), allowed: syncAllowed(env), drive: env.SP_DRIVE_ID || null, sgaPath: env.SP_SGA_PATH || null, travelPath: env.SP_TRAVEL_PATH || null, recent: recentRes.results, inbox,
-    mail: { to: env.MAIL_SGA_TO || "sga@cims.work", senders: env.SGA_MAIL_SENDERS || "dg3.com", recent: mailRes.results.map((m) => ({ ...m, files: JSON.parse(m.files_json || "[]"), ignored: JSON.parse(m.ignored_json || "[]"), files_json: undefined, ignored_json: undefined })) } });
+    mail: { to: env.MAIL_SGA_TO || "sga@cims.work", senders: env.SGA_MAIL_SENDERS || "dg3.com", stored_not_done: rawRes.results || [], recent: mailRes.results.map((m) => ({ ...m, files: JSON.parse(m.files_json || "[]"), ignored: JSON.parse(m.ignored_json || "[]"), files_json: undefined, ignored_json: undefined })) } });
 }
 
 // ---- The SharePoint INBOX (src/sp_inbox.js; Miguel, 15 Oct 2026: "I dont want rita to be dropping items") ----
@@ -2003,8 +2034,17 @@ async function processStoredMail(env, max = 3) {
   await ensureMailRaw(env);
   const out = { read: [], failed: [], waiting: 0 };
   const nowMs = Date.now();
-  // a claim whose run died would park the mail for good: after 15 minutes it is anyone's again
-  await env.DB.prepare("UPDATE mail_raw SET state='pending' WHERE state='claimed' AND (claimed_at IS NULL OR substr(claimed_at, 1, 24) < ?)").bind(new Date(nowMs - MAIL_RAW_STUCK_MS).toISOString()).run();
+  // a claim whose run died would park the mail for good: after 15 minutes it is anyone's again — unless it has had its
+  // tries. A read that KILLS the invocation reaches no catch, so the cap must hold here too (8 Dec 2026 review: such a mail
+  // went back to pending every hour for ever, and the mails queued after it waited behind it).
+  const stuckBefore = new Date(nowMs - MAIL_RAW_STUCK_MS).toISOString();
+  const dead = (await env.DB.prepare("SELECT key, attempts FROM mail_raw WHERE state='claimed' AND attempts >= ? AND (claimed_at IS NULL OR substr(claimed_at, 1, 24) < ?)").bind(MAIL_RAW_MAX_TRIES, stuckBefore).all().catch(() => ({ results: [] }))).results || [];
+  for (const d of dead) {
+    await env.DB.prepare("UPDATE mail_raw SET state='failed', note=? WHERE key=? AND state='claimed'").bind("the read never finished after " + d.attempts + " tries (the run was stopped each time)", d.key).run();
+    out.failed.push({ key: d.key, error: "never finished" });
+    await logData(env, "mail intake (stored mail)", 0, "FAILED: the read never finished after " + d.attempts + " tries, the mail is kept in the bucket at " + d.key).catch(() => null);
+  }
+  await env.DB.prepare("UPDATE mail_raw SET state='pending' WHERE state='claimed' AND attempts < ? AND (claimed_at IS NULL OR substr(claimed_at, 1, 24) < ?)").bind(MAIL_RAW_MAX_TRIES, stuckBefore).run();
   const pending = (await env.DB.prepare("SELECT key, from_addr, to_addr, subject, attempts FROM mail_raw WHERE state='pending' ORDER BY received_at LIMIT ?").bind(max).all()).results || [];
   for (const m of pending) {
     // claim it: two runs at once must never read one mail twice
@@ -2052,7 +2092,10 @@ async function intakeMailToInbox(env, message, ctx) {
     env.DB.prepare("SELECT DISTINCT file_hash FROM sga_file WHERE file_hash IN (" + ids.map(() => "?").join(",") + ")").bind(...ids).all().catch(() => ({ results: [] })),
   ]) : [{ results: [] }, { results: [] }];
   const done = new Set(inboxDone.results.map((x) => x.file_key).concat(fileDone.results.map((x) => x.file_hash)));
-  const ins = env.DB.prepare("INSERT OR REPLACE INTO sp_inbox (" + INBOX_COLS.join(",") + ") VALUES (" + INBOX_COLS.map(() => "?").join(",") + ")");
+  // a row another run is APPLYING, or one already loaded, is never reset to pending (8 Dec 2026 review: INSERT OR REPLACE did,
+  // so two copies of one bill — TDG's mail and a forward — were applied by two runs at once); a held or failed row is re-queued
+  const ins = env.DB.prepare("INSERT INTO sp_inbox (" + INBOX_COLS.join(",") + ") VALUES (" + INBOX_COLS.map(() => "?").join(",") + ") ON CONFLICT(id) DO UPDATE SET "
+    + INBOX_COLS.filter((c) => c !== "id").map((c) => c + "=excluded." + c).join(", ") + ", detail=NULL, applied_at=NULL WHERE sp_inbox.status NOT IN ('applying','ok')");
   const stmts = [];
   for (const f of r.files) {
     if (f.inbox && f.inbox.length && (done.has(f.inbox[0].file_key) || done.has(f.hash))) { f.status = "already_loaded"; continue; }
@@ -2069,12 +2112,30 @@ async function intakeMailToInbox(env, message, ctx) {
   const st = new Set(r.files.map((f) => f.status));
   const outcome = !r.files.length ? "no_workbook" : st.has("pending") ? "queued" : st.has("held") ? "held" : st.has("already_loaded") ? "already_loaded" : st.has("unreadable") ? "unreadable" : "no_workbook";
   const receipt = r.files.map(({ inbox, bytes, ...f }) => f);
+  const receiptId = "mi_" + crypto.randomUUID();
   await env.DB.prepare("INSERT INTO mail_intake (id, from_addr, to_addr, subject, message_id, allowed, files_json, ignored_json, outcome, received_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
-    .bind("mi_" + crypto.randomUUID(), r.from, message.to || null, r.subject, r.messageId, r.allowed ? 1 : 0, JSON.stringify(receipt), JSON.stringify(r.ignored), outcome, r.at).run();
+    .bind(receiptId, r.from, message.to || null, r.subject, r.messageId, r.allowed ? 1 : 0, JSON.stringify(receipt), JSON.stringify(r.ignored), outcome, r.at).run();
   await logData(env, "mail intake (" + r.from + (r.envelope ? ", envelope " + r.envelope : "") + ")", r.files.length, outcome + ": " + r.files.map((f) => f.name + " → " + f.status + (f.error ? " (" + f.error + ")" : "") + (f.archived ? ", original kept" : "")).join(", ") + (r.ignored.length ? " · ignored " + r.ignored.length : ""));
   stage("receipt_written", { outcome });
-  if (outcome === "queued") { const run = applyInbox(env).then((x) => { stage("apply_done"); return x; }).catch((e) => console.error("mail_intake_apply", (e && e.stack) || e)); if (ctx && ctx.waitUntil) ctx.waitUntil(run); else await run; }
-  return { outcome, files: receipt, ignored: r.ignored, from: r.from };
+  // the receipt says what the apply did, not only "queued" (8 Dec 2026 review: October's bill read "queued" for 15 days while
+  // the inbox held it): `outcome` stays the intake's word (accepted for the inbox), and each queued file on the receipt gains
+  // `applied` — loaded / held (and why) / error — once the apply has run
+  let applied = null;
+  if (outcome === "queued") {
+    const run = applyInbox(env).then(async (x) => {
+      stage("apply_done");
+      const res = {};
+      for (const h of x.held || []) res[h.file_key] = "held: " + (h.held || "");
+      for (const h of x.errors || []) res[h.file_key] = "error: " + String(h.error || "").slice(0, 120);
+      for (const h of x.loaded || []) res[h.file_key] = "loaded";
+      let any = false;
+      for (const f of receipt) { const k = f.status === "pending" && queued.find((q) => q.hash === f.hash); const v = k && res[k.inbox[0].file_key]; if (v) { f.applied = v; any = true; } }
+      if (any) await env.DB.prepare("UPDATE mail_intake SET files_json=? WHERE id=?").bind(JSON.stringify(receipt), receiptId).run().catch(() => null);
+      return receipt.map((f) => f.applied).filter(Boolean);
+    }).catch((e) => { console.error("mail_intake_apply", (e && e.stack) || e); return null; });
+    if (ctx && ctx.waitUntil) ctx.waitUntil(run); else applied = await run;
+  }
+  return { outcome, applied, files: receipt, ignored: r.ignored, from: r.from };
 }
 // POST /api/sga/archive — the Upload page sends the raw workbook after a successful Apply (X-File-Name); any signed-in
 // user, like the upload itself. The month is the file's name (§10c) — the archive never parses the sheets.
@@ -2138,7 +2199,8 @@ async function apiSga(env) {
     const src = byFileKey[r.file_key];
     held.push({ file_key: r.file_key, name: r.name, held_at: r.held_at, year: d.year || null, month: d.month || null, lines_total: d.lines_total ?? null,
       others: d.others ?? null, grand_total: d.grand_total ?? null, gap: d.gap ?? null, rows: d.rows ?? null, hash: src && src.r2_key ? src.hash : null,
-      why: d.held || null, cols_off: d.cols_off || 0, cols_gap: d.cols_gap || 0, unknown_cols: d.unknown_cols || [] });
+      why: d.held || null, cols_off: d.cols_off || 0, cols_gap: d.cols_gap || 0, unknown_cols: d.unknown_cols || [],
+      subtotal: d.subtotal ?? null, adjustments: d.adjustments || [], revised: d.revised || null });
   }
   return json({ files: filesRes.results, lines: lines.filter((l) => latest[l.year + "-" + l.month] === l.file_id), training: trRes.results, summary: sumRes.results, sources: srcRes.results, held, cols: SGA_COL_KEYS, today: TODAY() });
 }
@@ -2205,10 +2267,12 @@ async function apiDashboard(env) {
     env.DB.prepare("SELECT MAX(year) y FROM travel_expense").first(),
     env.DB.prepare("SELECT kind, SUM(total) t FROM travel_expense WHERE year=" + TY + " GROUP BY kind").all(),
     env.DB.prepare("SELECT month, SUM(total) t, SUM(air) a FROM travel_expense WHERE year=" + TY + " GROUP BY month ORDER BY month").all(),
-    env.DB.prepare("SELECT COALESCE(SUM(air),0) air, COALESCE(SUM(hotel),0) hotel, COALESCE(SUM(medical),0) medical, COALESCE(SUM(visa),0) visa, COALESCE(SUM(food),0) food, COALESCE(SUM(transport),0) transport, COALESCE(SUM(other),0) other FROM travel_expense WHERE year=" + TY + " AND kind!='shoreside' AND month <= CASE WHEN " + TY + "=? THEN ? ELSE 12 END").bind(curY, closedMonths(today, curY)).first(),
+    // crew spend per month and category; the closed months the workbook covers are summed below (coveredMonths, 8 Dec 2026)
+    env.DB.prepare("SELECT month, COALESCE(SUM(air),0) air, COALESCE(SUM(hotel),0) hotel, COALESCE(SUM(medical),0) medical, COALESCE(SUM(visa),0) visa, COALESCE(SUM(food),0) food, COALESCE(SUM(transport),0) transport, COALESCE(SUM(other),0) other, COALESCE(SUM(total),0) t FROM travel_expense WHERE year=" + TY + " AND kind!='shoreside' GROUP BY month").all(),
     // YTD crew spend over CLOSED months only (15 Oct 2026): the running month is in progress, not a budget month —
-    // counting it charged a full month of budget against a few days of invoices and read "$42k under".
-    env.DB.prepare("SELECT COALESCE(SUM(total),0) t FROM travel_expense WHERE year=" + TY + " AND kind!='shoreside' AND month <= CASE WHEN " + TY + "=? THEN ? ELSE 12 END").bind(curY, closedMonths(today, curY)).first(),
+    // counting it charged a full month of budget against a few days of invoices and read "$42k under". And only the months
+    // the workbook covers (8 Dec 2026): when each year's workbook was last loaded.
+    env.DB.prepare("SELECT source, MAX(at) AS at FROM data_log WHERE source LIKE 'travel_expense (%' GROUP BY source").all().catch(() => ({ results: [] })),
     boardLegs(env), // the live schedule — same source as the crew list and rotation board (§11)
   ]);
   const total = cc.total || 0, vessels = cc.vessels || 0;
@@ -2247,11 +2311,17 @@ async function apiDashboard(env) {
     travel.months = ms.map(r => ({ m: r.month, t: Math.round((r.t || 0) * 100) / 100 }));
     travel.air = Math.round(ms.reduce((s, r) => s + (r.a || 0), 0) * 100) / 100;
     const rnd = (x) => Math.round((x || 0) * 100) / 100;
-    travel.cats = { air: rnd(trCat.air), hotel: rnd(trCat.hotel), medical: rnd(trCat.medical), visa: rnd(trCat.visa), food: rnd(trCat.food), transport: rnd(trCat.transport), other: rnd(trCat.other) };
-    travel.elapsedMo = closedMonths(today, ty);             // YTD = CLOSED calendar months; the running month is in progress
+    // YTD = CLOSED calendar months the workbook covers (the running month is in progress; a month after the workbook's last
+    // load is not in it yet — coveredMonths, 8 Dec 2026)
+    const loads = workbookLoads(trCy.results);
+    travel.elapsedMo = coveredMonths(today, ty, loads[ty]);
+    if (travel.elapsedMo < closedMonths(today, ty)) travel.workbookAsOf = String(loads[ty]).slice(0, 10);
+    const inYtd = (trCat.results || []).filter((r) => r.month >= 1 && r.month <= travel.elapsedMo);
+    const sumOf = (k) => rnd(inYtd.reduce((a, r) => a + (r[k] || 0), 0));
+    travel.cats = { air: sumOf("air"), hotel: sumOf("hotel"), medical: sumOf("medical"), visa: sumOf("visa"), food: sumOf("food"), transport: sumOf("transport"), other: sumOf("other") };
     travel.budgetMo = TRAVEL_BUDGET_MO;                     // one constant, src/travel.js — the page reads it from here
     travel.ytdBudget = travel.budgetMo * travel.elapsedMo;
-    travel.crewYTD = rnd(trCy.t);
+    travel.crewYTD = sumOf("t");
     travel.pctUsedYTD = travel.ytdBudget ? Math.round(travel.crewYTD / travel.ytdBudget * 100) : 0;
   }
   return json({
@@ -6470,7 +6540,8 @@ async function previewSga(){
   if(r.error){$('#imp').innerHTML='<div style="'+BADBOX+'">'+impEsc(r.detail||r.error)+'</div>';return;}
   var p=r.period, brands=Object.keys(r.byBrand||{});
   var h='<div style="margin-top:6px"><b style="color:var(--navy)">TDG bill &middot; '+sgaMonthName(p.year,p.month)+'</b>'+(r.meta&&r.meta.sgaNo?' &middot; SGA '+impEsc(r.meta.sgaNo):'')+(r.meta&&r.meta.date?' &middot; dated '+impEsc(r.meta.date):'')
-    +'<div class=csub style="margin-top:4px">'+r.rows+' crew lines &middot; $'+Number(r.total).toLocaleString(undefined,{maximumFractionDigits:2})+(r.grand_total!=null?(' &middot; TDG grand total $'+Number(r.grand_total).toLocaleString(undefined,{maximumFractionDigits:2})+(r.reconciles?' <span class="cchip ok">reconciles</span>':' <span class="cchip amber">does not reconcile with the lines</span>')):'')+'</div>'
+    +'<div class=csub style="margin-top:4px">'+r.rows+' crew lines &middot; $'+Number(r.total).toLocaleString(undefined,{maximumFractionDigits:2})+(r.grand_total!=null?(' &middot; TDG '+(r.subtotal!=null?'subtotal $'+Number(r.subtotal).toLocaleString(undefined,{maximumFractionDigits:2}):'grand total $'+Number(r.grand_total).toLocaleString(undefined,{maximumFractionDigits:2}))+(r.reconciles?' <span class="cchip ok">reconciles</span>':' <span class="cchip amber">does not reconcile with the lines</span>')):'')+'</div>'
+    +sgaAdjLine(r.adjustments,r.grand_total)
     +(r.colsOff>0?'<div class=csub style="margin-top:4px"><span class="cchip amber">a cost column the console does not read</span> $'+Number(Math.abs(r.colsGap)).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})+' on '+r.colsOff+' line'+(r.colsOff===1?'':'s')+' is in no category'+((r.unknownCols||[]).length?': '+r.unknownCols.map(function(u){return escHtml(u.header);}).join(', '):'')+'. The total still loads; tell the agent so the column is added.</div>':'')
     +'<div class=csub>'+brands.map(function(b){return TCLIENT[b]||b;}).map(function(b,i){return b+' $'+Number(r.byBrand[brands[i]]).toLocaleString(undefined,{maximumFractionDigits:0});}).join(' &middot; ')+'</div>'
     +'<div class=csub>Travel in the bill: air $'+Number((r.byCat||{}).air||0).toLocaleString()+' &middot; hotel $'+Number((r.byCat||{}).hotel||0).toLocaleString()+' &middot; medical $'+Number(((r.byCat||{}).medical||0)+((r.byCat||{}).medical_repat||0)).toLocaleString()+' &middot; visa $'+Number((r.byCat||{}).visa||0).toLocaleString()+'</div></div>';
@@ -6993,9 +7064,16 @@ function paintTraining(){
   h+='</tbody></table></div></div>';
   var files=(SGA.files||[]).slice(0,12);
   if(files.length){h+='<details class="tvcard tvfold"><summary><span class=tvh>Bills on file <small>'+(SGA.files||[]).length+'</small></span></summary><div style="overflow:auto;margin-top:10px"><table class=tbl><thead><tr><th>Month</th><th>SGA</th><th>Dated</th><th>File</th><th style="text-align:right">Lines</th><th style="text-align:right">Total</th><th>Loaded</th><th>Original</th></tr></thead><tbody>'
-    +files.map(function(f){return '<tr><td>'+TMN[f.month]+' '+f.year+'</td><td>'+escHtml(f.sga_no||'')+'</td><td>'+escHtml(f.sga_date||'')+'</td><td class=muted style="padding:6px 8px">'+escHtml(f.file_name||'')+'</td><td style="text-align:right">'+f.rows+'</td><td style="text-align:right">'+usd(f.total)+'</td><td class=muted style="padding:6px 8px">'+escHtml(String(f.loaded_at||'').slice(0,10))+' · '+escHtml(String(f.loaded_by||'').split('@')[0])+'</td><td>'+sgaOriginalCell(f)+'</td></tr>';}).join('')+'</tbody></table></div></details>';}
+    +files.map(function(f){return '<tr><td>'+TMN[f.month]+' '+f.year+'</td><td>'+escHtml(f.sga_no||'')+'</td><td>'+escHtml(f.sga_date||'')+'</td><td class=muted style="padding:6px 8px">'+escHtml(f.file_name||'')+'</td><td style="text-align:right">'+f.rows+'</td><td style="text-align:right">'+usd(f.total)+'</td><td class=muted style="padding:6px 8px">'+escHtml(String(f.loaded_at||'').slice(0,10))+' · '+escHtml(String(f.loaded_by||'').split('@')[0])+'</td><td>'+sgaOriginalCell(f)+'</td></tr>'+(f.adjust_json?'<tr><td></td><td colspan=7 style="padding:0 8px 8px">'+sgaAdjLine(sgaAdj(f.adjust_json),f.grand_total)+'</td></tr>':'');}).join('')+'</tbody></table></div></details>';}
   t.innerHTML=h;
 }
+// THE WORKBOOK'S AGE (8 Dec 2026): a month that ended after Rita's last workbook load is not in it yet, so it is no budget month
+function tvWbNote(y,lastMo,openMo){var d=TRV&&TRV.workbookAsOf&&TRV.workbookAsOf[y];if(!d)return '';var to=(openMo||13)-1;
+  return ' · <b>workbook as of '+fmtDateS(d)+'</b>: '+(to>lastMo+1?TMN[lastMo+1]+'–'+TMN[to]:TMN[lastMo+1])+' not in it yet';}
+// TDG's adjustments below the SUBTOTAL (8 Dec 2026: October 2026 credits "Overpayment September 2026 SGA"), in TDG's words
+function sgaAdj(j){try{var a=JSON.parse(j||'[]');return Array.isArray(a)?a:[];}catch(e){return [];}}
+function sgaAdjLine(adj,grand){adj=adj||[];if(!adj.length)return '';var m=function(n){var v=Number(n||0);return (v<0?'-':'')+'$'+Math.abs(v).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});};
+  return '<div class=csub style="margin-top:4px">Below TDG’s subtotal: '+adj.map(function(x){return escHtml(x.label)+' <b>'+m(x.amount)+'</b>';}).join(' &middot; ')+(grand!=null?' &middot; grand total '+m(grand):'')+'. Not travel: never in the lines or the budget.</div>';}
 // THE BILL AGAINST THE WORKBOOK (Miguel, 15 Oct 2026: "the SGA becomes the audit number, Rita's is the operational one, and
 // the console shows where they disagree"). Per month of LY: what TDG billed for air / hotel / medical / visa, what the
 // workbook typed, the gap. Nothing is reconciled here (§6) — the gap is shown, Rita and TDG settle it.
@@ -7151,8 +7229,11 @@ function tvDecisions(ctx){
     if(x.why==='unknown_column'){out.push({sev:'crit',t:'TDG’s bill for '+TMN[x.month]+' '+x.year+' is held: a cost column the console does not know',
       w:c2(Math.abs(x.cols_gap))+' on '+x.cols_off+' line'+(x.cols_off===1?'':'s')+' sits in no column the console reads'+((x.unknown_cols||[]).length?' ('+x.unknown_cols.map(function(u){return escHtml(u.header)+' '+c2(u.total);}).join(', ')+')':'')+'. It arrived on '+fmtDateS(String(x.held_at||'').slice(0,10))+' and loaded nothing. Loaded from Upload data, the total is right and that amount is in no category until the column is added.',
       go:x.hash?'window.open(&quot;/api/sga/file?hash='+x.hash+'&quot;)':'',gl:x.hash?'Download':''});return;}
+    if(x.why==='revised_on_file'){out.push({sev:'warn',t:'A plain copy of TDG’s bill for '+TMN[x.month]+' '+x.year+' arrived after its REVISED bill',
+      w:'The month keeps '+escHtml(x.revised||'the REVISED bill')+'. '+escHtml(x.name||'The plain copy')+' arrived on '+fmtDateS(String(x.held_at||'').slice(0,10))+' and loaded nothing. If Finance says it is the newer bill, drop it on Upload data.',
+      go:x.hash?'window.open(&quot;/api/sga/file?hash='+x.hash+'&quot;)':'',gl:x.hash?'Download':''});return;}
     out.push({sev:'crit',t:'TDG’s bill for '+TMN[x.month]+' '+x.year+' is held: its lines do not add up',
-      w:'Lines '+c2(x.lines_total)+(x.others?' + '+c2(x.others)+' other':'')+' against TDG’s grand total '+c2(x.grand_total)+(x.gap!=null?' · '+c2(Math.abs(x.gap))+(x.gap>0?' missing':' too much'):'')+'. It arrived on '+fmtDateS(String(x.held_at||'').slice(0,10))+' and loaded nothing. Check it with Finance, then drop it on Upload data to load it.',
+      w:'Lines '+c2(x.lines_total)+(x.others?' + '+c2(x.others)+' other':'')+' against TDG’s '+(x.subtotal!=null?'subtotal '+c2(x.subtotal):'grand total '+c2(x.grand_total))+(x.gap!=null?' · '+c2(Math.abs(x.gap))+(x.gap>0?' missing':' too much'):'')+'. It arrived on '+fmtDateS(String(x.held_at||'').slice(0,10))+' and loaded nothing. Check it with Finance, then drop it on Upload data to load it.',
       go:x.hash?'window.open(&quot;/api/sga/file?hash='+x.hash+'&quot;)':'',gl:x.hash?'Download':''});
   });
   // 4. names the roster cannot place: their spend never reaches a profile
@@ -7212,7 +7293,7 @@ function paintTravel(){
   if(budgeted&&P.budgetMonths){var under=ytdA<=ytdB;h+='<span class="tvpill '+(under?'ok':'bad')+'">'+(under?'On budget · ':'Over budget · ')+usd0(Math.abs(ytdB-ytdA))+(under?' under':' over')+'</span> ';}
   else if(budgeted&&P.mo){h+='<span class="tvpill mut">'+(P.inProgress?TMN[P.mo]+' is still running':TMN[P.mo]+' has not started')+'</span> ';}
   h+=yoyPill();
-  h+='<div class=tvsub style="margin-top:10px">'+(P.mo?(P.inProgress?TMN[P.mo]+' so far · the month closes on its last day':'One month'):(lastMo+' closed month'+(lastMo===1?'':'s')+(openMo?' · '+TMN[openMo]+' running, not counted yet':'')))+(TF.year?'':' · the latest year')+'</div>';
+  h+='<div class=tvsub style="margin-top:10px">'+(P.mo?(P.inProgress?TMN[P.mo]+' so far · the month closes on its last day':'One month'):(lastMo+' closed month'+(lastMo===1?'':'s')+tvWbNote(P.LY,lastMo,openMo)+(openMo?' · '+TMN[openMo]+' running, not counted yet':'')))+(TF.year?'':' · the latest year')+'</div>';
   h+='</div><div>';
   if(budgeted){
     var cap=P.mo?TBUD:annual, mark=P.mo?TBUD:ytdB;
@@ -9030,7 +9111,7 @@ function opsTravel(tv){
   if(!tv||!tv.year)return '<section class=oc-card><h2 class=oc-h>Crew travel</h2><p class=oc-sub>No travel on file yet.</p></section>';
   var ann=(tv.budgetMo||15000)*12,used=ann?Math.round((tv.crewYTD||0)/ann*100):0,pace=(tv.ytdBudget||0)-(tv.crewYTD||0),yearPct=Math.round((tv.elapsedMo==null?12:tv.elapsedMo)/12*100);
   var h='<section class=oc-card style="display:flex;flex-direction:column;gap:14px"><div><h2 class=oc-h>Crew travel &middot; '+tv.year+'</h2><p class=oc-sub>Against the '+opsMoney(ann)+' budget. Reference only, never an invoice source.</p></div>';
-  h+='<div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap"><span style="font-family:Outfit;font-size:28px;font-weight:700;letter-spacing:-.02em">'+opsMoney(tv.crewYTD)+'</span>'+opsSt(pace>=0?'ok':'warn',used+'% used · '+opsMoney(Math.abs(pace))+(pace>=0?' under':' over')+' budget over '+(tv.elapsedMo||0)+' closed month'+(tv.elapsedMo===1?'':'s'))+'</div>';
+  h+='<div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap"><span style="font-family:Outfit;font-size:28px;font-weight:700;letter-spacing:-.02em">'+opsMoney(tv.crewYTD)+'</span>'+opsSt(pace>=0?'ok':'warn',used+'% used · '+opsMoney(Math.abs(pace))+(pace>=0?' under':' over')+' budget over '+(tv.elapsedMo||0)+' closed month'+(tv.elapsedMo===1?'':'s')+(tv.workbookAsOf?' · workbook as of '+fmtDateS(tv.workbookAsOf):''))+'</div>';
   h+='<div style="display:flex;flex-direction:column;gap:6px"><div style="position:relative;height:14px;font-size:11px"><span style="position:absolute;left:'+yearPct+'%;transform:translateX(-50%);font-weight:600;white-space:nowrap">'+(tv.elapsedMo||0)+' of 12 months closed</span></div>'
     +'<div class=oc-bul role=img aria-label="'+used+' percent of the budget used"><i style="width:'+Math.min(100,used)+'%"></i><em style="left:'+yearPct+'%"></em></div>'
     +'<div style="display:flex;justify-content:space-between;font-size:11px" class=oc-mut><span>$0</span><span>'+opsMoney(ann)+'</span></div></div>';

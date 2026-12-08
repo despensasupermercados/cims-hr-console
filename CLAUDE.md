@@ -1883,6 +1883,34 @@ handover and was charged an order the other man typed. Only when the lone crew a
 names a roster crew the schedule has NO leg for on that ship is nobody charged ("Check whose miss it is", §6). Miguel's
 rule is unchanged wherever the schedule knows the other man on the hull (he left, or he was a training visitor).
 
+## 11i. Invariants from the 8 Dec 2026 bug hunt (Miguel: "review the code and find bugs and fix them.. correct your logic where wrong")
+Six readers (the schedule and the count, the crew emails, the bills and the mail intake, the audit and the Crew Hub, the
+Score Card — read only —, the upload review / profile / dashboard), every finding reproduced on the old code first.
+
+**The bills** (pinned by `test/bughunt_1208_bills.test.js`, real MIME + SheetJS + SQLite):
+- **The lines answer to TDG's SUBTOTAL; the rows below it are adjustments, kept in TDG's words.** October 2026's bill (SGA 40-A,
+  mailed 23 Nov) reads lines + the bank charge = SUBTOTAL $78,331.31, then "Less: Overpayment September 2026 SGA -76,061.94"
+  and "Bank Charge September 2026 SGA 15.00", GRAND TOTAL $2,284.37. Compared with the GRAND TOTAL it was HELD 15 days as
+  "$76,046.94 too much". `parseSgaManning` returns `subtotal` + `adjustments`; a bill reconciles when its lines + others meet
+  the SUBTOTAL AND the SUBTOTAL + adjustments meet the GRAND TOTAL (a row below it the console did not read still holds the
+  bill); the summary sheet is compared with the SUBTOTAL. `sga_file.subtotal / adjust_json` (migrations/0044, `addColumn` in
+  `ensureSga`); Bills on file and the Upload dry-run print the adjustments ("Not travel: never in the lines or the budget").
+- **AMOUNT is a merged header**: its numbers can sit up to three cells right of it under a blank header (October: two). The
+  line's amount is read there, so the unknown-column guard (§11h) fires on that layout too.
+- **TDG's client code in the ref is two or three digits** (`ADV-2026-010-40-01`); a file name's month survives ’ - . between
+  month and year.
+- **REVISED beats plain across mails**: a plain copy mailed after the month's REVISED bill is held (`revised_on_file`), the
+  month keeps the REVISED; Rita's Upload still loads it.
+- **A second copy of a bill never resets rows another run is applying** (the inbox writes ON CONFLICT … WHERE status NOT IN
+  ('applying','ok')); a held or failed row is re-queued as before.
+- **A stored mail whose read kills the run is parked `failed` at the stale release** once it has had `MAIL_RAW_MAX_TRIES`
+  (a killed run reaches no catch: it went back to pending every hour for ever); `/api/sharepoint/status` lists the stored
+  mails not done (`mail.stored_not_done`). The receipt keeps `outcome` (the intake's word) and each queued file gains
+  `applied` (loaded / held: why / error) once the apply ran.
+- **The budget counts a closed month only once Rita's workbook covers it** (`coveredMonths`, `workbookLoads` over data_log):
+  on 8 Dec 2026 the 2026 workbook was last loaded 13 Oct, so October and November read as closed $15,000 months and the hero
+  said "$56,540 under budget". The Travel tab and the dashboard say "workbook as of <date>: Oct–Nov not in it yet".
+
 ## 12. Performance invariants (2026-07-17 round-trip fix — don't regress these)
 The D1 data is tiny and sub-millisecond; console latency is Worker->D1 ROUND TRIPS. Pinned by
 `test/perf_invariants.test.js` (static guards, same approach as sqlsafety):
