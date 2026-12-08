@@ -841,8 +841,57 @@ Worker reads SharePoint itself (Microsoft Graph; the app registration and secret
   safety net) through the ONE apply path each (§3). PDFs, the body and other files are ignored and listed on the receipt.
   **Only `SGA_MAIL_SENDERS` feed the console** (addresses or domains, comma-separated, default `dg3.com`): a workbook from
   anyone else is written `held`, loads nothing, and the receipt names the sender — Miguel adds TDG's domain to the var when
-  their first mail shows it. `/api/sharepoint/status` carries `mail` (address, senders, last receipts). `postal-mime` is the
+  their first mail shows it. **Done 23 Nov 2026 (Miguel: "add the tdgcm.ph also"): the var is `dg3.com, tdgcm.ph`** — TDG's
+  accounting mails the bill itself from `@tdgcm.ph` (not `tdgcrew.com`, the example domain in older notes and tests) with
+  `sga@cims.work` in Cc; the Email Routing rule `sga@cims.work` → this Worker was created the same day (until then every
+  mail to the address bounced `550 5.1.1 Address does not exist`). `/api/sharepoint/status` carries `mail` (address, senders, last receipts). `postal-mime` is the
   Worker's second runtime dependency. Nothing here is money (§1).
+- **`sheetsOf` PARSES ONLY THE WANTED SHEETS (23 Nov 2026; `src/sharepoint_sync.js`, pinned by
+  `test/sheets_of_wanted.test.js`).** TDG's real bill is not the four-sheet workbook of the fixtures: `DG3 SGA EXCEL
+  OCTOBER'2026.xlsx` (2.4 MB) carries **243 worksheets** (every ship's statement since SGA No. 1 of July 2023, most hidden)
+  and the console reads four (`2026 SUMMARY (2)`, `2026 SUMMARY TRAINREL`, `SUMMARY MANNING`, `TRAINING`). Reading the whole
+  workbook killed the mail intake on the first real bill by email: 6 of 7 deliveries failed, Cloudflare's Worker metrics
+  counted **"Exceeded CPU Time Limits"** (10 that day, 0 "Exceeded Memory"), nothing was written, and it only got in on a
+  retry of the sender's mail server. Now: one SheetJS pass for the sheet names only (`bookSheets`), one for the wanted
+  sheets by position (`sheets`); the result is the same object as a whole-workbook read (the test compares them), and if
+  the short read ever lacks a sheet it was asked for, the whole workbook is read as before. **Never go back to a bare
+  `XLSX.read(buf)` on a bill**, and when a new reader of TDG's workbook is added, give it the wanted sheets, not the file.
+  Workers Observability is OFF on this Worker, so a killed invocation leaves no log line: the evidence is Workers & Pages →
+  cims-hr-console → Metrics → "Errors by invocation status", and Email Routing → Activity log ("Delivery failed" /
+  "Handled").
+- **THAT FIX DID NOT CURE IT, AND WHY THE NEXT STEP IS LOGS, NOT A THIRD GUESS (23 Nov 2026, later).** On the version with
+  the short read (5081f024) the next forward of the same bill failed 12 deliveries out of 12 ("Exceeded CPU Time Limits"
+  went 10 → 22) and the sender got `421 4.3.0 Upstream error`. And D1 says the reading is NOT slow when it works: on the two
+  deliveries the old reader finished, the receipt's time and the archived original's time are 1.1 s and 2.4 s apart, whole
+  workbook included. So the count named the limit, not the stage, and the 243 sheets were a wrong reading of it. What changed
+  (the PR after #399): **Workers Logs ON** (`[observability]` in `wrangler.toml` — every invocation keeps its outcome, CPU
+  time and console lines), **the CPU ceiling at 5 minutes** (`[limits] cpu_ms`), and **a line per stage** from the intake
+  (`{"ev":"mail_intake","stage":…}`: received, tables_ready, raw_read, mime_parse_start/done, hash_start, sheets_start/done,
+  intake_parsed, inbox_written, receipt_written, apply_done — sizes and counts only, pinned by `test/mail_intake.test.js`).
+  **Read a failed delivery like this:** Workers & Pages → cims-hr-console → Observability → filter the email invocations →
+  the outcome, the CPU time, and the LAST stage line: the stage after it is the one that was killed. Do not change the
+  intake again before that line has been read. The short read stays: it is correct and it is pinned.
+- **THE LOGS NAMED IT: AN EMAIL INVOCATION GETS ABOUT 10 ms OF CPU. STORE, THEN PROCESS (23 Nov 2026, evening).** Read off
+  Workers Logs for Miguel's forward of 16:23 UTC (a 14,771,309-byte mail), four deliveries at 18:50–18:51 UTC on the version
+  with `[limits] cpu_ms = 300_000`: outcome **`exceededCpu` at `cpuTimeMs` 2010**, last line `sheets_start` (twice); then
+  **`exceededCpu` at `cpuTimeMs` 10**, last line `tables_ready` (twice). So the Worker's CPU limit does not reach `email()`:
+  an email invocation is killed at about 10 ms once a short burst (about 2 s) is spent. That explains the whole day: 30 of 32
+  deliveries of the October bill failed, and the two that got through were the ones whose parse fit inside the burst. The
+  243 sheets were never the cause and no parser tuning could have been the cure. **THE RULE, the one cims-hon adopted on 21 Sep
+  2026 for obp@cims.work** (`docs/cims-hon-inbound-mail-spec.md` in weekly_orders_email): accepting a mail and processing a
+  mail must not share a failure. `email()` for the intake address calls **`acceptIntakeMail`** and nothing else: it pipes the
+  raw message into the EXPORTS bucket (`mail-inbox/<sha-256 of the Message-ID>.eml`; the same mail delivered twice is the same
+  object), looks that the object is there, writes one `mail_raw` row (`pending`) and returns. It parses nothing. **It has no
+  try/catch on purpose:** a mail that could not be stored is REFUSED, so the sender's server keeps it and retries for two
+  days; a mail accepted and not stored would be lost without a word. **`processStoredMail`** (the hourly job, before
+  `applyInbox`, never at the same time; also Travel's apply button) claims a row, reads the object and hands it to
+  `intakeMailToInbox` — the ONE parse path, unchanged (§3) — with a cron's budget; at most 3 mails a run; a claim older than
+  15 minutes is anyone's again; three failed tries park the row as `failed` with the bytes still in the bucket and a line in
+  the data log. **Consequence Miguel should expect:** a bill mailed to sga@cims.work shows in the console at the next top of
+  the hour, not within seconds. **Never put parsing, hashing of the body, or any loop over the message back into `email()`**
+  — for the intake or for crew-reports@; the test reads the handler's source for it. Pinned by `test/mail_intake.test.js`
+  (the handler stores and returns; the same mail twice; a refused mail; the hourly read through the one path; the sender gate
+  on the kept envelope; three tries then failed; the stuck claim).
 - **THE EMAIL IS THE ROUTE — Miguel, 15 Oct 2026, later that evening: "we not gonna use this way .. we will do the email way
   instead .. in the future .. u will get the email from the finance team once a month."** So: the scheduled task "Cims
   SharePoint pickup" (trig_01BerujiS9nWejWvyGuKfqu9) is **DISABLED** (21:29 UTC, not deleted — its run history stays; do not
@@ -1113,10 +1162,22 @@ download link. An earlier "keep the six" answer is superseded — never attach f
   right now" (503), never "Between contracts" (the preview and the audit say the same); the contract is never Rita's card a
   TDG file dated after its sign-on contradicts (`currentLeg`); the sign-off day reads "sign-off today" and after it "past the
   planned sign-off", never "-17 days to go".
-- **The Expense Report v3** is served at `/hub/expense.xlsx` (`src/hub_assets.js`, byte for byte
-  `docs/mockups/welcome_20261019/expense_report_v3.xlsx`): Legend, Star, Symphony, Xcel on the ship list (now dropdowns, warning
-  only), Mary Joy named, every line blank until used (v2's line 11 had no formula but was summed), and the rate's direction
-  stated (USD for 1 unit of the receipt's currency — "1 USD = 58 PHP" typed into v2 overclaimed ~3,000x).
+- **The DG3 Reimbursable Expenses Form, v4** (23 Nov 2026; it was "the Expense Report v3" of 19 Oct) is served at
+  `/hub/expense.xlsx` (`src/hub_assets.js`, byte for byte
+  `docs/mockups/expense_form_20261123/DG3_Reimbursable_Expenses_Form_v4.xlsx`; the download is named
+  "DG3 Reimbursable Expenses Form.xlsx"). **The name is the handbook's** (Rita, 27 Oct 2026, HR-6: "The name in the Handbook –
+  DG3 Reimbursable Expenses Form – should be used"). What v3 fixed and every edition keeps: Legend, Star, Symphony, Xcel on
+  the ship list (dropdowns, warning only), Mary Joy named, every line blank until used (v2's line 11 had no formula but was
+  summed), and the rate's direction stated (USD for 1 unit of the receipt's currency — "1 USD = 58 PHP" typed into v2
+  overclaimed ~3,000x). **v4 = v3 + Rita's three changes, nothing else**: the title, the version line, and "Sign-On Date /
+  Sign-Off Date". Miguel, 23 Nov 2026: "here is the new version .. update everywhere needed" — the file he passed on (Rita's
+  mail of that day, "Version 3. - 26 October 2026", kept as `rita_as_received_20261123.xlsx`) was her edit of the OLD v2: the
+  new name, and none of the fixes above (11 lines of $10–$25.80 totalled $139.56 instead of $149.56). So it was merged, not
+  swapped, and labelled Version 4 because two different files already read "Version 3". **The master is the file in this
+  repo**: a new edition is an edit of the served file (send Rita THAT file), regenerated with
+  `node scripts/hub_expense_asset.mjs <file>`; the test reads what the file must say, so a file that lost a fix is red.
+  NOT changed, Miguel's call (a crew-facing email is signed off on a render): the Hub's link and the welcome email's button
+  still read "Expense report" / "Expense Report".
 - **The welcome email** (`src/emails/hr.welcome.v1.js`, filled by `src/welcome_context.js`): the pass, the first 15 days, who to
   message, the Crew Hub card (one green button), the Expense Report download. Never a placeholder: a link not given is no
   button ("Rita sends you a time"); no predecessor within `RELIEF_WINDOW_DAYS` of the sign-on is no "You take over from"; the
@@ -1681,7 +1742,7 @@ questions (his answers land in the sections they change). Pinned by `test/review
 - **Earmarked for the ship he is aboard** (Ida Purnama, Xcel: "remember that Ida is onboard"; one person, SC-0040010, the
   duplicate merged): TDG's Earmarked word for the hull his contract is still RUNNING on (a live leg there) is his next
   contract, not the end of this one — the board seats him (`earmarkedHere`) and never ends the leg "per the TDG file".
-- Decided, nothing built: **Myrna Suarez** (Spa Hairdresser in TDG's file) — "ignore", no non-printer filter. The test
+- Decided, nothing built: **Myrna Suarez** (Spa Hairdresser in TDG's file) — "ignore", no non-printer filter. **Hidden 16 Nov 2026** (Rita, on the Fleet Document Radar of that day: "ask the console to forget the spa girl, she was removed from TDG's file"): `crew.redacted = 1` on SC-0036160, the Hide button's own write (no cards, intel, bonus or kept contract on her), `activity_log` `act_hide_suarez_20261116`; she leaves every list and the radar; Restore from the Hidden cards list. The test
   audit request ar_eb101ea1 on Kevin Jugao was REMOVED on Miguel's word, 16 Nov 2026 ("remove keving jugao test .. across
   the app"): its request, 2 uploads, 116 count lines and 2 send-log rows deleted (never graded, no outcome); backups
   `bak_audit_request_jugao_20261116`, `bak_audit_upload_…`, `bak_audit_count_…`, `bak_audit_send_log_…`; activity_log

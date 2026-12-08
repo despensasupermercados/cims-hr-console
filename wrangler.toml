@@ -37,6 +37,24 @@ keep_vars = true
 [placement]
 mode = "smart"
 
+# WORKERS LOGS: ON (23 Nov 2026). The mail intake (sga@cims.work) was killed on most deliveries of the first real bill and
+# left nothing to read: Cloudflare's Metrics counted "Exceeded CPU Time Limits" (22 that day) but, with Observability off,
+# no invocation kept its outcome, its CPU time or a console line, so the stage that was killed could not be named and a first
+# fix (PR #399, read only the wanted sheets) was written from the count alone and did not cure it. With this on, every
+# invocation keeps its outcome, CPU time and console output for Cloudflare's retention window (Workers & Pages →
+# cims-hr-console → Observability). Console output can name crew; it stays in this Cloudflare account. Billing: Workers Paid
+# includes a monthly allowance of log events; this Worker makes about 3,000 invocations a day. Miguel, 23 Nov 2026: "fix
+# everything u have to". Turn it off here, not in the dashboard (a deploy rewrites the dashboard's value).
+[observability]
+enabled = true
+head_sampling_rate = 1
+
+# CPU LIMIT: 5 minutes instead of Cloudflare's 30-second default (23 Nov 2026). The only error the mail intake ever produced is
+# "Exceeded CPU Time Limits". This is the room to finish while the cause is being read off the logs above; a healthy delivery
+# of the October 2026 bill took about 2 seconds end to end. It is a ceiling, not a cost: CPU is billed for what is used.
+[limits]
+cpu_ms = 300_000
+
 # DEPLOY GATE (2026-07-03 white-screen incident; patch retired 2026-09-04): wrangler runs
 # this before every bundle/deploy, no matter how wrangler is invoked (Workers Builds,
 # local, CI). It hard-verifies that every inline <script> the worker serves PARSES as
@@ -75,8 +93,11 @@ SP_TRAVEL_PATH = "1. ACCOUNTING/Travel Expenses Crew"
 # The mail intake (15 Oct 2026, src/mail_intake.js): finance emails TDG's SGA workbook (or Rita's travel workbook) to this
 # address — an Email Routing rule sends it to this Worker — and the attachment loads through the inbox. Only these senders
 # feed the console (addresses or domains, comma-separated); anyone else's workbook is held until added here.
+# tdgcm.ph added 23 Nov 2026 (Miguel: "add the tdgcm.ph also"): TDG's accounting sends the bill itself from @tdgcm.ph with
+# sga@cims.work in Cc (first one: Nympha Alimorong, "TCM DG3 Vessels OCTOBER 2026 SGA", 23 Nov 2026), as Miguel asked
+# them to on 15 Oct 2026. The repo's older examples say tdgcrew.com; the domain TDG actually mails from is tdgcm.ph.
 MAIL_SGA_TO = "sga@cims.work"
-SGA_MAIL_SENDERS = "dg3.com"
+SGA_MAIL_SENDERS = "dg3.com, tdgcm.ph"
 # Printshop Audit (14 Oct 2026): who receives the pre-visit assessment and the filed audit. Miguel's list, verbatim
 # ("he can go to Ray, Rolando, Ogi, Jonathan, and myself"). Never guessed in code; unset = the email is not sent.
 AUDIT_TO = "Ray.Guerra@dg3.com, Rolando.Abellan@dg3.com, Ohji.Miranda@dg3.com, Jonathan.Alonzo@dg3.com, Miguel.Sanmartin@dg3.com"
