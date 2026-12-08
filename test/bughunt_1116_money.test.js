@@ -18,15 +18,16 @@ test("an ENDED contract with no sign-off date does not block every later commit;
   const counter = [{ ship: "Infinity", name: "Quin Example", sc: "SC-Q", ours: true, on: "2025-01-30", off: null, brand: "Celebrity", is_current: true, crew_id: "crew_SC-Q", source: "counter" }];
   const schedule = (rows, today) => { const reg = legsFromRegistry({ rows, edits: [], counter: [], open: [], vessels, today, turnarounds: {}, visits: [], trainers: [] }); return mergeBoardLegs(reg.concat(foldCounterHistory(counter, reg)), [], today, []); };
   const outcomes = [{ span_start: "2026-04-01", span_end: "2026-11-05" }];           // his Apex contract, scored
-  const legs = schedule([row("SC-Q", "Quin", "Example", "On Vacation", "Edge", "2027-01-10", "2027-08-08", "2027-08-13")], "2027-08-16");
+  // 20 Aug: past the HON handover window of the 8 Aug sign-off (8 Dec 2026, Miguel: "Block until both are in")
+  const legs = schedule([row("SC-Q", "Quin", "Example", "On Vacation", "Edge", "2027-01-10", "2027-08-08", "2027-08-13")], "2027-08-20");
   assert.ok(legs.some((l) => l.source === "counter" && !l.off && !l.is_current), "the date-less Counter leg is served as history");
-  assert.equal(commitBlock(legs, "SC-Q", "2027-08-16", outcomes, "2027-01-10", "2027-08-08"), null, "the Edge contract can be committed");
-  assert.equal(defaultScoreLeg(legs, "SC-Q", "2027-08-16", { outcomes }).leg.on, "2027-01-10", "and the card opens on it");
+  assert.equal(commitBlock(legs, "SC-Q", "2027-08-20", outcomes, "2027-01-10", "2027-08-08"), null, "the Edge contract can be committed");
+  assert.equal(defaultScoreLeg(legs, "SC-Q", "2027-08-20", { outcomes }).leg.on, "2027-01-10", "and the card opens on it");
   // a contract still RUNNING with no date is open-ended, as before
   const running = [{ sc: "SC-R", ours: true, ship: "Apex", on: "2026-04-01", off: null, is_current: true, source: "registry" }];
   assert.equal(commitBlock(running, "SC-R", "2026-11-16", [], "2026-04-01", "2026-11-10").error, "still_aboard");
   // one outcome per contract still holds for a dated one
-  assert.equal(commitBlock(legs, "SC-Q", "2027-08-16", outcomes.concat([{ span_start: "2027-01-10", span_end: "2027-08-08" }]), "2027-01-11", "2027-08-08").error, "already_scored");
+  assert.equal(commitBlock(legs, "SC-Q", "2027-08-20", outcomes.concat([{ span_start: "2027-01-10", span_end: "2027-08-08" }]), "2027-01-11", "2027-08-08").error, "already_scored");
 });
 
 // ---- 2. HON's verdict on the inventory count --------------------------------------------------------------------------------------

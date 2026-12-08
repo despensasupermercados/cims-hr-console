@@ -15,7 +15,7 @@ const TUAZON_ENDED = [
   { ship: "Explorer", sc: "SC-0046075", ours: true, on: "2026-06-06", off: "2026-08-23", is_current: false, source: "counter" },
   { ship: "Jewel", sc: "SC-0046075", ours: true, on: "2026-08-28", off: "2027-03-28", is_current: false, source: "registry", offSource: "tdg" },
 ];
-const T = "2027-04-05";
+const T = "2027-04-12"; // past the HON handover window of the 28 Mar sign-off (8 Dec 2026, Miguel: "Block until both are in")
 
 test("commitBlock: an ENDED transfer cannot be committed leg by leg — the span must cover the whole contract", () => {
   const blk = commitBlock(TUAZON_ENDED, "SC-0046075", T, [], "2026-06-06", "2026-08-23");

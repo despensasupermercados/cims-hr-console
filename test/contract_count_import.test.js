@@ -182,7 +182,7 @@ test("every grade reader takes TDG's stated count first, in its own wave, and ke
   assert.match(wave(crew), /contractCountMap\(env\)/, "crew list: the count is read in the wave");
   assert.match(crew, /ensureContractCount\(env\)\]\)/, "crew list: the table is ensured in the ensure wave, not per crew");
   const bonus = fn("async function apiBonusCrew(");
-  const bonusWave2 = bonus.slice(bonus.indexOf("const [baseline, outs, legRowsRes, tdgRow]"));
+  const bonusWave2 = bonus.slice(bonus.indexOf("const [baseline, outs, legRowsRes, tdgRow, pendAud]"));
   assert.match(bonusWave2.slice(0, bonusWave2.indexOf("]);")), /FROM contract_count WHERE sc=\?/, "Score Card: the count is read in the second wave");
   assert.match(bonus, /cumulativeContracts\(tdgRow \? tdgRow\.completed : null, baseline, legN, tdgRow \? completedSince\(tdgRow\.as_of, ccRowOf\(tdgRow\), /);
   assert.match(bonus, /fullContracts\(legRows\.map\(legShape\)\)/, "the derived number is still computed — it is the fallback");

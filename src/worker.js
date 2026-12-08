@@ -3782,6 +3782,9 @@ async function effectiveBaseline(env, agency_id, baseBaseline) {
   const ov = await env.DB.prepare("SELECT baseline_count FROM crew_override WHERE agency_id=?").bind(agency_id).first();
   return resolveBaseline(baseBaseline, ov ? ov.baseline_count : null);
 }
+// Audits requested of a crew and not graded yet (sent or documents in, never cancelled, never a TEST) — the commit waits for
+// them (Miguel, 8 Dec 2026: "Block until both are in"; scorequeue.commitBlock audit_pending).
+const PENDING_AUDITS_SQL = "SELECT COALESCE(r.sent_at, r.created_at) AS requested_at, r.ship FROM audit_request r WHERE r.agency_id=? AND r.status IN ('sent','complete') AND COALESCE(r.test_mode, 0) = 0 AND NOT EXISTS (SELECT 1 FROM audit_eval e WHERE e.request_id = r.id)";
 async function apiBonusCrew(env, url) {
   const id = url.searchParams.get("id");
   // Crew row + the LIVE board schedule in one wave (ensureKeyman alongside; memoized). Until
@@ -3796,11 +3799,12 @@ async function apiBonusCrew(env, url) {
   if (!cr) return json({ error: "not found" }, 404);
   // The reads keyed by the crew row fire as a second wave (was 5 sequential round trips). The bonus
   // math is untouched: same helpers (effectiveBaseline, crewCount), same statements, same output.
-  const [baseline, outs, legRowsRes, tdgRow] = await Promise.all([
+  const [baseline, outs, legRowsRes, tdgRow, pendAud] = await Promise.all([
     effectiveBaseline(env, cr.agency_id, cr.baseline_count),
     env.DB.prepare("SELECT id, contract_group_id, score_pct, gate, pay_usd, count_before, count_after, span_start, span_end, ships_json, committed_at FROM bonus_outcome WHERE crew_id=? ORDER BY committed_at DESC").bind(cr.id).all(),
     env.DB.prepare("SELECT ship, sign_on, proj_off, act_off FROM keyman_contract3 WHERE sc=? AND sign_on IS NOT NULL").bind(cr.agency_id).all(),
     env.DB.prepare(CC_ONE_WITH_OFF_SQL).bind(cr.agency_id).first().catch(() => env.DB.prepare(CC_ONE_WITH_OFF_SQL_BASE).bind(cr.agency_id).first()).catch(() => env.DB.prepare("SELECT completed, as_of FROM contract_count WHERE sc=?").bind(cr.agency_id).first()).catch(() => null), // TDG's stated count (§10c) + the file's debark
+    env.DB.prepare(PENDING_AUDITS_SQL).bind(cr.agency_id).all().catch(() => ({ results: [] })),
   ]);
   const count = await crewCount(env, cr.id, baseline);
   // Default sign-on/off for the Score Card (manually editable there). Prefer the live SCHEDULE
@@ -3827,7 +3831,7 @@ async function apiBonusCrew(env, url) {
   }
   // Whether the span the card opens on may be committed, in the commit's own words (Miguel, 17 Oct 2026: after the
   // sign-off, oldest first, wait for TDG). The commit route decides again; this only lets the page say why up front.
-  const block = (lastLeg && lastLeg.on && lastLeg.off && !lastLeg.committed) ? commitBlock(HIST, cr.agency_id, td, outs.results || [], lastLeg.on, lastLeg.off) : null;
+  const block = (lastLeg && lastLeg.on && lastLeg.off && !lastLeg.committed) ? commitBlock(HIST, cr.agency_id, td, outs.results || [], lastLeg.on, lastLeg.off, { pendingAudits: (pendAud && pendAud.results) || [] }) : null;
   const legRows = legRowsRes.results;
   const legN = fullContracts(legRows.map(legShape));
   // cumulative completed -> grade/pay (never resets): TDG's stated count, else baseline + derived legs.
@@ -4072,11 +4076,14 @@ async function apiBonusCommit(request, env, session) {
   // authority: a span whose sign-off has not come, a contract TDG still has On board (held, or past a projected sign-off),
   // a training visit, or a newer contract while an older one inside SCORE_RECENT_DAYS has no outcome — refused, 409, in
   // words the page prints. Read on the ONE schedule (boardLegs, §11), the same one the card's default span came from.
-  const [HIST, prior] = await Promise.all([
+  // an audit table that cannot be read is a refusal, never "no audit pending" (the commit is money: wait, never guess)
+  const [HIST, prior, pendAud] = await Promise.all([
     boardLegs(env),
     env.DB.prepare("SELECT span_start, span_end FROM bonus_outcome WHERE crew_id=?").bind(cr.id).all(),
+    env.DB.prepare(PENDING_AUDITS_SQL).bind(cr.agency_id).all().catch((e) => (/no such table/i.test(String((e && e.message) || e)) ? { results: [] } : null)),
   ]);
-  const blk = commitBlock(HIST, cr.agency_id, TODAY(), prior.results || [], b.spanStart, b.spanEnd);
+  if (!pendAud) return json({ error: "audits_unread" }, 503);
+  const blk = commitBlock(HIST, cr.agency_id, TODAY(), prior.results || [], b.spanStart, b.spanEnd, { pendingAudits: pendAud.results || [] });
   if (blk) return json(blk, 409);
   const ships = (Array.isArray(b.ships) && b.ships.filter(Boolean).length) ? b.ships.filter(Boolean) : [cr.vessel_observed || "—"];
   const g = b.gates || {};
@@ -10587,6 +10594,11 @@ function scBlockMsg(e){
   if(e.error==='already_scored')return 'A bonus is already recorded for '+fmtDateS(e.on)+' to '+fmtDateS(e.off)+', which overlaps these dates. One outcome per contract.';
   if(e.error==='transfer_partial')return 'These dates cover part of one contract'+(sh?' ('+sh+')':'')+': '+fmtDateS(e.on)+' to '+fmtDateS(e.off)+'. A transfer is one contract — score the whole of it.';
   if(e.error==='span_invalid')return 'The dates must be calendar days (YYYY-MM-DD), sign-off after sign-on.';
+  if(e.error==='out_of_order')return 'A later contract is already scored ('+fmtDateS(e.on)+' to '+fmtDateS(e.off)+'). The count runs forward from it, so an older contract cannot be added after it.';
+  if(e.error==='no_contract')return 'These dates are no contract on the schedule. Pick the contract from the list.';
+  if(e.error==='handover_open')return 'The HON handover can still be signed until 10 days after the sign-off ('+fmtDateS(e.off)+'). The bonus is committed from '+fmtDateS(e.from)+'.';
+  if(e.error==='audit_pending')return 'An audit was requested in this contract'+(sh?' on '+sh:'')+' ('+fmtDateS(e.on)+') and is not graded yet. The bonus is committed once Dexter files it.';
+  if(e.error==='audits_unread')return 'The audits could not be read just now. Try again in a minute.';
   return '';
 }
 async function openScore(id){
