@@ -3,10 +3,16 @@
 // No login: the link is the key (crew_hub_link, revocable). Pure: (model) => HTML. The bonus ladder is READ from bonus.js
 // (never copied, never written — §1); the wording is the one Miguel approved on 19 Oct 2026 ("ok cool"). Payroll dates
 // are data (payroll.js). Every value from the database is escaped. Pinned by test/crew_hub.test.js.
-import { LADDER, ladderValue, FLOOR } from "./bonus.js";
+import { LADDER, ladderValue } from "./bonus.js";
 import { payrollRows, nextPayday, PAYROLL } from "./payroll.js";
 
 export const HUB_UPDATED = "19 Oct 2026";
+// THE APPROVED CREW-FACING WORDING (Miguel, 8 Dec 2026: "replace the crew-facing bonus and Score Card wording with the
+// approved text below, word for word"). Two paragraphs, his text to the character; changing a word is his call. The numbers
+// are written out because the text is his, so test/crew_hub.test.js pins every one of them to bonus.js (LADDER, FLOOR, FW,
+// the eval's 15): if the engine ever moves, the test fails and the wording goes back to Miguel. Read-only, never money (§1).
+export const HUB_BONUS_TEXT = "The Multi-Contract Bonus grows with each contract you complete in a row: $250 for your 2nd, $500 for your 3rd, then $250 more each time, up to $2,000 for your 9th ($9,000 in total). You need a Score Card of 80 or more, and you get your score's share: score 90, get 90%. Your streak resets, with no bonus, if a vessel-side missed order is charged to you, you fail your end-of-contract audit, or you leave early except for medical or family emergency. A supervisor review below 3 means no bonus for that contract, but your streak is kept.";
+export const HUB_SCORECARD_TEXT = "At sign-off, every contract gets a Score Card out of 100 points: on-time ordering 20, order accuracy 25, par levels 15, ship handover 10, Dexter's audit 10, supervisor evaluation 15, and mono clicks 5. You need 80 to be paid.";
 const L = { ticket: "https://support.onboardprint.com", house: "https://house.cims.work/book", expense: "/hub/expense.xlsx",
   shipsupport: "mailto:Shipsupport@DG3.com", ray: "mailto:Ray.Guerra@dg3.com", zendesk: "https://support.onboardprint.com/hc/en-us" };
 
@@ -62,8 +68,6 @@ export function hubPage(m) {
   // "day 154" in the header on the day (16 Nov 2026)
   const cDays = hasK ? days(on, off) + 1 : 0, cDay = hasK ? Math.max(1, days(on, TODAY) + 1) : 0, cPct = hasK ? Math.min(100, Math.max(2, Math.round(100 * cDay / cDays))) : 0;
   const stepNow = CREW.contractNo ? ladderValue(CREW.contractNo) : 0, stepNext = CREW.contractNo ? ladderValue(CREW.contractNo + 1) : 0;
-  const total9 = [1, 2, 3, 4, 5, 6, 7, 8, 9].reduce((a, n) => a + ladderValue(n), 0);
-  const exStep = stepNow > 0 ? stepNow : 500, example = Math.round(exStep * 90 / 100);
   // Where the sign-off date comes from (§10d): TDG's word is final; Rita's date or her reliever card is a plan; else projected.
   const offNote = m.offSource === "tdg" ? "Sign-off confirmed by TDG." : (m.offSource === "rita" || m.offSource === "card") ? "Sign-off planned by Rita. TDG confirms it later." : "Sign-off projected. TDG confirms it later.";
 // ---- sections ----
@@ -334,15 +338,10 @@ export function hubPage(m) {
      </ul>
     </section>
   
-    <section id="bonus">${head("bonus", "Multi Contract Bonus", "Every contract in a row is worth more", `Up to ${usd(maxStep)} a contract. Nine in a row add up to ${usd(total9)}.`)}
+    <section id="bonus">${head("bonus", "Multi Contract Bonus", "Every contract in a row is worth more", HUB_BONUS_TEXT)}
      <ol class="ladder">${ladder}</ol>
      <div class="axis"><span>Contracts in a row</span><span>Bonus per contract, up to</span></div>
-     <div class="rules">
-      <div class="rl g"><b>Score ${FLOOR} or more</b>You are paid the step, times your score. A score of 90 on a ${usd(exStep)} step pays ${usd(example)}.</div>
-      <div class="rl a"><b>Evaluation below 3</b>No bonus for this contract. Your count stays where it is.</div>
-      <div class="rl r"><b>Back to contract 1</b>Not finishing the contract, a rush order from a missed order, or a failed inventory audit.</div>
-     </div>
-     <div class="small">A compassionate sign-off does not reset you. Full rules: the Contract Completion Bonus SOP on <a href="${L.zendesk}">Zendesk</a> and your seafarer agreement.</div>
+     <p class="lead" style="margin-top:20px">${HUB_SCORECARD_TEXT}</p>
     </section>
   
     <section id="house">${head("house", "Staff House Manila", "A free bed next to the airport", "A furnished studio across from Manila airport, for the long trips and the early flights. Those nights are on us.")}

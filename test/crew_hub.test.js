@@ -2,11 +2,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { hubPage, hubGonePage, HUB_UPDATED, hubHomePage, HUB_HOST } from "../src/crew_hub.js";
+import { hubPage, hubGonePage, HUB_UPDATED, hubHomePage, HUB_HOST, HUB_BONUS_TEXT, HUB_SCORECARD_TEXT } from "../src/crew_hub.js";
 import { PAYROLL, payrollRows, nextPayday } from "../src/payroll.js";
 import { installHub, HUB_DDL, hubModel, currentLeg, newHubToken, TOKEN_RX } from "../src/crew_hub_routes.js";
 import { EXPENSE_XLSX_B64 } from "../src/hub_assets.js";
-import { ladderValue, FLOOR } from "../src/bonus.js";
+import { ladderValue, FLOOR, FW, computeBonus } from "../src/bonus.js";
 
 let DatabaseSync;
 try { ({ DatabaseSync } = await import("node:sqlite")); } catch { /* asserted below */ }
@@ -62,11 +62,10 @@ test("the page: the approved bonus wording, the ladder read from bonus.js, the s
   assert.match(h, /Contract 3 in a row/);
   assert.match(h, /Worth up to <b[^>]*>\$500<\/b>\. The next one, up to \$750\./);
   assert.match(h, /Every contract in a row is worth more/);
-  assert.match(h, /Up to \$2,000 a contract\. Nine in a row add up to \$9,000\./);
-  assert.match(h, new RegExp(`Score ${FLOOR} or more</b>You are paid the step, times your score\\. A score of 90 on a \\$500 step pays \\$450\\.`));
-  assert.match(h, /Evaluation below 3<\/b>No bonus for this contract\. Your count stays where it is\./);
-  assert.match(h, /Back to contract 1<\/b>Not finishing the contract, a rush order from a missed order, or a failed inventory audit\./);
-  assert.match(h, /A compassionate sign-off does not reset you\./);
+  // 8 Dec 2026 (Miguel): the two approved paragraphs, word for word, and nothing of the 19 Oct rules left beside them.
+  assert.ok(h.includes(`<p class="lead">${HUB_BONUS_TEXT}</p>`), "the bonus paragraph, to the character");
+  assert.ok(h.includes(`>${HUB_SCORECARD_TEXT}</p>`), "the Score Card paragraph, to the character");
+  assert.doesNotMatch(h, /Nine in a row add up|You are paid the step|Evaluation below 3|Back to contract 1|compassionate sign-off|Contract Completion Bonus|class="rules"|you earn \$/, "the old wording is gone");
   for (let n = 2; n <= 9; n++) assert.ok(h.includes("$" + ladderValue(n).toLocaleString("en-US")), "rung " + n);
   assert.match(h, /Wed 4 Nov/);
   assert.match(h, /Day 2 of 213/); // the sign-on is day 1, so the sign-off is day 213 (16 Nov 2026: it read 212 and the header ran to 213)
@@ -83,7 +82,7 @@ test("the page never invents: no count -> the ladder only; no contract -> betwee
   assert.match(h, /Between contracts/);
   assert.doesNotMatch(h, /<img src=x>/);
   assert.match(h, /&lt;img src=x&gt;/);
-  assert.match(h, /A score of 90 on a \$500 step pays \$450/, "the example uses a generic step");
+  assert.ok(h.includes(HUB_BONUS_TEXT) && h.includes(HUB_SCORECARD_TEXT), "the same two paragraphs for a crew with no count");
   assert.match(hubPage({ first: "A", on: "2026-10-18", off: "2026-11-01", offSource: "tdg", ship: "X", today: "2026-10-19" }), /Sign-off confirmed by TDG\./);
   assert.match(hubPage({ first: "A", on: "2026-10-18", off: "2026-11-01", offSource: "rita", ship: "X", today: "2026-10-19" }), /Sign-off planned by Rita\./);
 });
@@ -267,4 +266,29 @@ test("ordering: three tabs; an NCL crew opens on Norwegian's MXP steps, Azamara 
   assert.match(h, /You keep OBP up to date every day/);
   assert.match(h, /an order closes two days before the storing date/);
   assert.match(h, /#t3:checked~\.p3\{display:block\}|#t3:checked~\.p3\{/);
+});
+
+test("the approved wording (8 Dec 2026) is Miguel's text to the character, and every number in it is the engine's", () => {
+  assert.equal(HUB_BONUS_TEXT, "The Multi-Contract Bonus grows with each contract you complete in a row: $250 for your 2nd, $500 for your 3rd, then $250 more each time, up to $2,000 for your 9th ($9,000 in total). You need a Score Card of 80 or more, and you get your score's share: score 90, get 90%. Your streak resets, with no bonus, if a vessel-side missed order is charged to you, you fail your end-of-contract audit, or you leave early except for medical or family emergency. A supervisor review below 3 means no bonus for that contract, but your streak is kept.");
+  assert.equal(HUB_SCORECARD_TEXT, "At sign-off, every contract gets a Score Card out of 100 points: on-time ordering 20, order accuracy 25, par levels 15, ship handover 10, Dexter's audit 10, supervisor evaluation 15, and mono clicks 5. You need 80 to be paid.");
+  // the ladder: nothing for the 1st, $250 for the 2nd, $250 more each time, $2,000 for the 9th, $9,000 in total
+  assert.equal(ladderValue(1), 0);
+  for (let n = 2; n <= 9; n++) assert.equal(ladderValue(n), 250 * (n - 1), "rung " + n);
+  assert.equal([1, 2, 3, 4, 5, 6, 7, 8, 9].reduce((a, n) => a + ladderValue(n), 0), 9000);
+  // 80 to be paid, and the score's share
+  assert.equal(FLOOR, 80);
+  const full = { sOrder: 20, sAcc: 25, sPar: 15, sHand: 10, sComm: 10, sMono: 5 }, ok = { complete: true };
+  assert.deepEqual(FW, full, "ordering 20, accuracy 25, par 15, handover 10, Dexter's audit 10, mono 5");
+  assert.equal(computeBonus({ count: 2, sliders: full, evalScore: 4, gates: ok }).score, 100, "with the evaluation's 15: out of 100");
+  assert.equal(computeBonus({ count: 2, sliders: { ...full, sAcc: 15 }, evalScore: 4, gates: ok }).pay, 450, "score 90 on the 3rd: 90% of $500");
+  assert.equal(computeBonus({ count: 2, sliders: { ...full, sAcc: 0 }, evalScore: 4, gates: ok }).pay, 0, "75 is under 80: nothing");
+  // the three resets (no bonus, back to the start); a medical or family emergency sign-off is not one
+  for (const g of [{ complete: true, rush: true }, { complete: true, audit: true }, { complete: false }]) {
+    const r = computeBonus({ count: 2, sliders: full, evalScore: 4, gates: g });
+    assert.equal(r.pay, 0); assert.equal(r.resets, true); assert.equal(r.nextCount, 0);
+  }
+  assert.equal(computeBonus({ count: 2, sliders: full, evalScore: 4, gates: { complete: false, compassion: true } }).resets, false);
+  // a supervisor review below 3: no bonus for that contract, the streak kept
+  const ev = computeBonus({ count: 2, sliders: full, evalScore: 2, gates: ok });
+  assert.equal(ev.pay, 0); assert.equal(ev.resets, false); assert.equal(ev.nextCount, 2);
 });
