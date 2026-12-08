@@ -84,8 +84,11 @@ test("3. the dashboard's crew travel is the closed months, like the Travel tab (
   assert.match(h, /\$106,542/);
   assert.match(h, /59% used/);
   assert.doesNotMatch(h, /\$108,460|60% used/, "the running month and a later row are not 'used' yet");
-  const q = WORKER.match(/SELECT COALESCE\(SUM\(air\),0\) air[^\n]*/)[0];
-  assert.match(q, /kind!='shoreside' AND month <= CASE WHEN/, "the categories under it read the same closed months");
+  // since 8 Dec 2026 the months are summed in JS over the closed months the workbook covers (coveredMonths)
+  const q = WORKER.match(/SELECT month, COALESCE\(SUM\(air\),0\) air[^\n]*/)[0];
+  assert.match(q, /kind!='shoreside' GROUP BY month/);
+  assert.match(WORKER, /const inYtd = \(trCat\.results \|\| \[\]\)\.filter\(\(r\) => r\.month >= 1 && r\.month <= travel\.elapsedMo\)/, "the categories under it read the same closed months");
+  assert.match(WORKER, /travel\.crewYTD = sumOf\("t"\)/, "and so does the YTD");
 });
 
 test("4. the Uploads review lists what the file says that nothing changes: a repeated id, a different cruise-line id, a row keyed on it, a new row with no status", () => {
