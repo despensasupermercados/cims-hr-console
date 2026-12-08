@@ -39,6 +39,7 @@ function setup({ mailOk = true, legs = LEGS, mailReply = null } = {}) {
   d.exec("CREATE TABLE activity_log (id TEXT PRIMARY KEY, user_id TEXT, action TEXT, detail TEXT, at TEXT)");
   d.exec("CREATE TABLE app_setting (k TEXT PRIMARY KEY, v TEXT)");
   d.exec("INSERT INTO crew VALUES ('c1','SC-1','Raymond','Quiming','raymond.quiming@gmail.com'), ('c4','SC-4','Long','Ago','long@gmail.com'), ('c5','SC-5','No','Mail','-'), ('c6','SC-6','Signs','Today','today@gmail.com')");
+  d.exec("ALTER TABLE crew ADD COLUMN redacted INTEGER DEFAULT 0");   // as production's crew (Hide card); the senders skip a hidden crew
   const stmt = (sql, args = []) => ({ bind: (...a) => stmt(sql, a), all: async () => ({ results: d.prepare(sql).all(...args) }),
     first: async () => d.prepare(sql).get(...args) ?? null, run: async () => ({ meta: { changes: d.prepare(sql).run(...args).changes } }) });
   const env = { DB: { prepare: (s) => stmt(s), batch: async (st) => { const o = []; for (const x of st) o.push(await x.run()); return o; } } };
@@ -582,4 +583,44 @@ test("review: the one-page PDF says what it could not fit, never cuts a seafarer
     invited_at: "2026-10-01T11:00:00Z", submitted_at: "2026-10-0" + i + "T12:00:00Z", answers: low, answer_secs: 400, fix_text: long }));
   const txt = Buffer.from(composeSurveyReport(surveyReport({ rows, ended: [], today: TODAY }), { today: TODAY })).toString("latin1");
   assert.ok(txt.includes("more on the console"), "the cut is said");
+});
+
+// ---- BUG HUNT 8 DEC 2026 (each reproduced on the old code first) ----
+test("8 Dec: one survey per contract when TDG re-dates the embark by two days (Batadlan, Voyager: asked 22 and 29 Nov)", async () => {
+  const legs = [{ ...LEGS[0] }];
+  const { d, env, s, mail } = setup({ legs });
+  d.prepare("INSERT INTO app_setting VALUES ('crew_survey_auto_enabled','true'), ('crew_survey_auto_since','2026-10-15')").run();
+  assert.equal((await s.run(env, GATE)).invited.length, 1);
+  legs[0].on = "2026-02-27";   // the next file moves the embark two days
+  assert.equal((await s.run(env, GATE)).invited.length, 0, "the same contract");
+  assert.equal(d.prepare("SELECT COUNT(*) n FROM crew_survey").get().n, 1);
+  const r = await s.invite(env, legs[0]);   // Send anyway goes through invite() too
+  assert.equal(r.error, "already_invited"); assert.equal(mail.length, 1);
+});
+test("8 Dec: a reason Rita recorded is read when TDG later moved the embark a day (Performance: not asked)", async () => {
+  const legs = [{ ...LEGS[0], on: "2026-03-02" }];
+  const { d, env, s } = setup({ legs });
+  d.exec("CREATE TABLE contract_end (sc TEXT, on_key TEXT, reason TEXT)");
+  d.prepare("INSERT INTO contract_end VALUES ('SC-1','2026-03-01','Performance')").run();
+  d.prepare("INSERT INTO app_setting VALUES ('crew_survey_auto_enabled','true'), ('crew_survey_auto_since','2026-10-15')").run();
+  const rep = await s.run(env, GATE);
+  assert.equal(rep.invited.length, 0);
+  assert.deepEqual(rep.skipped.map((x) => x.sc), ["SC-1"]);
+});
+test("8 Dec: a crew moving straight to another ship is not asked 'welcome home' (a transfer is one contract)", () => {
+  const legs = [{ ...LEGS[0] }, { sc: "SC-1", ship: "Edge", on: "2026-10-28", off: "2027-04-28", is_current: true, ours: true, offSource: "projected" }];
+  assert.deepEqual(surveyDue(legs, TODAY, "2026-10-01").map((l) => l.sc), []);
+  const later = [{ ...LEGS[0] }, { sc: "SC-1", ship: "Edge", on: "2026-11-20", off: "2027-05-20", is_current: true, ours: true }];
+  assert.deepEqual(surveyDue(later, TODAY, "2026-10-01").map((l) => l.sc), ["SC-1"], "a next contract after a real holiday is no transfer");
+  const visit = [{ ...LEGS[0] }, { sc: "SC-1", ship: "Edge", on: "2026-10-28", off: "2026-11-02", is_current: false, ours: true, visit: true }];
+  assert.deepEqual(surveyDue(visit, TODAY, "2026-10-01").map((l) => l.sc), ["SC-1"], "a training visit is no next contract");
+});
+test("8 Dec: a crew Rita hid is never asked", async () => {
+  const { d, env, s, mail } = setup();
+  d.prepare("UPDATE crew SET redacted=1 WHERE agency_id='SC-1'").run();
+  d.prepare("INSERT INTO app_setting VALUES ('crew_survey_auto_enabled','true'), ('crew_survey_auto_since','2026-10-15')").run();
+  const rep = await s.run(env, GATE);
+  assert.equal(rep.invited.length, 0);
+  assert.ok(!rep.failed.some((x) => x.sc === "SC-1"), "nothing to report for a hidden crew");
+  assert.equal(mail.filter((m) => m.to.includes("raymond.quiming@gmail.com")).length, 0);
 });

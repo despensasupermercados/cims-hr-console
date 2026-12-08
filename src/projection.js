@@ -77,6 +77,10 @@ export async function createProjection(env, { agencyId, ship, today }, deps) {
   if (!ves) return { ok: false, error: "unknown_ship" };
   if (dup) return { ok: false, error: "already_projected", id: dup.id }; // one crew, two ships is fine; the same ship twice is a slip
   const d0 = defaultProjectionDates({ ship: ves.name, legs, today, brand: ves.brand, addMonths, chain });
+  // NO DATE TO FOLLOW, NO CARD BY ITSELF (8 Dec 2026): the upload's TDG-earmark card on a hull whose printer has no dated
+  // sign-off started "today" — Ida Purnama's Xcel card of 6 Dec read aboard at once (TDG earmarks him there) and the welcome
+  // went to the ship and to him. A card made by a person (drag, bench, Add crew) keeps today; one the upload makes refuses.
+  if (deps.requireFollow && !d0.follows) return { ok: false, error: "no_date_to_follow" };
   // The ship's turnaround days around the raw sign-off (one small read), so the card ends on a crew-change day.
   const ta = deps.turnarounds ? await deps.turnarounds(env, ves.name, d0.signOff).catch(() => []) : [];
   const d = defaultProjectionDates({ ship: ves.name, legs, today, brand: ves.brand, addMonths, turnarounds: ta, chain });
