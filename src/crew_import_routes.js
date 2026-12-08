@@ -612,6 +612,9 @@ export function applySummary(r) {
   if (badEdit.length) parts.push("not saved: " + badEdit.map(who).join(", "));
   const noMail = [].concat((em.edited || []).filter((x) => x.ok && !x.emailed), (em.kept || []).filter((x) => !x.emailed), (em.told || []).filter((x) => !x.emailed));
   if (noMail.length) parts.push("Joy NOT emailed for " + noMail.map(who).join(", "));
+  // a TDG earmark on a hull whose printer has no dated sign-off gets no card by itself (8 Dec 2026): said, by name
+  const noDate = (em.cards || []).filter((x) => !x.ok && x.error === "no_date_to_follow");
+  if (noDate.length) parts.push("no card for " + noDate.map((x) => (x.name || x.sc) + " on " + x.ship).join(", ") + " (the ship's printer has no sign-off date to follow: place them on the board)");
   parts.push("logged to import history");
   return parts.join(" · ") + ".";
 }

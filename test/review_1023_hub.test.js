@@ -20,6 +20,7 @@ function setup(state) {
   d.exec("CREATE TABLE crew_trainer (sc TEXT PRIMARY KEY)");
   d.exec("CREATE TABLE contract_visit (sc TEXT, on_key TEXT, kind TEXT)");
   d.exec("INSERT INTO crew VALUES ('c1','SC-JOE','Joe Art','Eresmas',NULL,'joe@gmail.com',NULL), ('c2','SC-OHJI','Ohji','Miranda',NULL,'ohji@gmail.com',NULL)");
+  d.exec("ALTER TABLE crew ADD COLUMN redacted INTEGER DEFAULT 0");   // as production's crew (Hide card); the senders skip a hidden crew
   d.exec("INSERT INTO app_setting VALUES ('welcome_auto_enabled','true'), ('welcome_auto_since','2026-10-19')");
   d.exec("INSERT INTO crew_trainer VALUES ('SC-OHJI')");
   const stmt = (sql, args = []) => ({ bind: (...a) => stmt(sql, a), all: async () => ({ results: d.prepare(sql).all(...args) }),
@@ -100,4 +101,30 @@ test("Getaway before service with nobody planned is not an uncovered ship on the
   // from its first day in service, an empty hull is uncovered like any other
   const live = buildOps({ today: "2026-11-16", crew: [], sections: [{ ship: "Getaway", brand: "NCL", from: null, crew: [], projections: [] }] });
   assert.equal(live.coverage.brands.flatMap((b) => b.tiles).filter((t) => t.ship === "Getaway" && t.tier === "past").length, 1);
+});
+
+// ---- BUG HUNT 8 DEC 2026 (each reproduced on the old code first) ----
+test("8 Dec: a card whose ON date Rita has not confirmed is a plan — no welcome by itself (Ida Purnama, Xcel, 6 Dec)", async () => {
+  const state = { today: "2026-12-06", legs: [{ sc: "SC-JOE", name: "Joe Art Eresmas", ship: "Getaway", brand: "NCL", on: "2026-12-06", off: "2027-07-06", is_current: true, ours: true, source: "assignment", onConfirmed: false }] };
+  const f = setup(state);
+  assert.equal((await f.w.run(f.env, gate("2026-12-06"))).sent.length, 0);
+  assert.equal(f.mail.length, 0, "nothing to the ship's mailbox or his address");
+  state.legs[0].onConfirmed = true;   // Rita ticks the ON date
+  assert.equal((await f.w.run(f.env, gate("2026-12-06"))).sent.length, 1);
+});
+test("8 Dec: a welcome sent on the card's date, then a TDG file that embarks him 9 days later (inside the late window): one welcome", async () => {
+  const state = { today: "2026-11-09", legs: [{ sc: "SC-JOE", name: "Joe Art Eresmas", ship: "Getaway", brand: "NCL", on: "2026-11-09", off: "2027-05-23", is_current: true, ours: true, source: "assignment", onConfirmed: true }] };
+  const f = setup(state);
+  assert.equal((await f.w.run(f.env, gate("2026-11-09"))).sent.length, 1);
+  state.today = "2026-11-20";
+  state.legs = [{ sc: "SC-JOE", name: "Joe Art Eresmas", ship: "Getaway", brand: "NCL", on: "2026-11-18", off: "2027-06-18", is_current: true, ours: true, source: "registry", fileAt: "2026-11-20" }];
+  assert.equal((await f.w.run(f.env, gate("2026-11-20"))).sent.length, 0);
+  assert.equal(f.mail.length, 1);
+});
+test("8 Dec: a crew Rita hid is never welcomed", async () => {
+  const state = { today: "2026-11-09", legs: [{ sc: "SC-JOE", name: "Joe Art Eresmas", ship: "Getaway", brand: "NCL", on: "2026-11-09", off: "2027-05-23", is_current: true, ours: true, source: "registry" }] };
+  const f = setup(state);
+  f.d.exec("UPDATE crew SET redacted=1 WHERE agency_id='SC-JOE'");
+  const r = await f.w.run(f.env, gate("2026-11-09"));
+  assert.equal(r.sent.length, 0); assert.equal(r.failed.length, 0, "nothing to report either"); assert.equal(f.mail.length, 0);
 });

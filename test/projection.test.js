@@ -89,3 +89,17 @@ test("defaultProjectionDates matches the ship case-insensitively", () => {
   assert.equal(r.signOn, "2026-11-20");
   assert.equal(r.follows, true);
 });
+
+// BUG HUNT 8 DEC 2026: the upload's TDG-earmark card on a hull whose printer has no dated sign-off started "today" (Ida
+// Purnama's Xcel card, 6 Dec) — read aboard at once and welcomed. The upload's card (requireFollow) is refused; a person's
+// drop keeps today, as before.
+test("8 Dec: the upload never dates a card today — no printer date to follow, no card by itself", async () => {
+  const d = db();
+  const up = await createProjection(envFor(d), { agencyId: "SC-1", ship: "Quest", today: TODAY }, { ...deps(), requireFollow: true });
+  assert.deepEqual([up.ok, up.error], [false, "no_date_to_follow"]);
+  assert.equal(d.prepare("SELECT COUNT(*) n FROM assignment").get().n, 0);
+  const ok = await createProjection(envFor(d), { agencyId: "SC-1", ship: "Adventure", today: TODAY }, { ...deps(), requireFollow: true });
+  assert.equal(ok.ok, true); assert.equal(ok.sign_on, "2026-11-29", "a printer date to follow: the card as before");
+  const drop = await createProjection(envFor(d), { agencyId: "SC-2", ship: "Quest", today: TODAY }, deps());
+  assert.equal(drop.ok, true); assert.equal(drop.sign_on, TODAY, "Rita's own drop keeps today");
+});

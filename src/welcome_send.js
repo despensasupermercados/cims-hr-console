@@ -50,6 +50,12 @@ export function welcomeDue(legs, today, since) {
     const cur = currentLeg(legs, l.sc);
     seen.add(l.sc);
     if (!cur || cur.on > today) continue;
+    // A CARD'S SIGN-ON IS A PLAN UNTIL RITA TICKS IT (8 Dec 2026): Ida Purnama was emailed "Welcome aboard Xcel" on 6 Dec —
+    // the upload's TDG-earmark card was dated "today" (no printer date to follow), the board read it aboard, the 07:00 run
+    // welcomed him at the ship's mailbox and his own, eight days after he signed off Xcel. A contract only Rita's card holds
+    // is welcomed by itself once its ON date is confirmed (23 of the 24 open cards carried the tick that day); the profile's
+    // button still sends any.
+    if (cur.source === "assignment" && cur.onConfirmed === false) continue;
     if (cur.on >= lo || (cur.source === "registry" && cur.on >= loLate)) out.push(cur);
   }
   return out;
@@ -67,17 +73,21 @@ export function installWelcome(deps) {
   // The welcome already sent for THIS contract: its sign-on can move by a few days after the send (Rita's card said 9 Nov,
   // TDG's file embarks him 8 Nov and absorbs the card — the file absorbs within ABSORB_DAYS, §10d), so a row within
   // ABSORB_DAYS of the sign-on is the same contract, never a second welcome to the ship and his address (23 Oct 2026 review).
+  // The window is at least the late window (8 Dec 2026 review): a welcome sent on the card's date, then a TDG file that embarks
+  // the crew 8–10 days later (inside WELCOME_LATE_DAYS) read as a new contract and welcomed him twice.
+  const SAME = Math.max(ABSORB_DAYS, WELCOME_LATE_DAYS);
   const priorFor = (env, sc, on) => env.DB.prepare("SELECT sent_at, to_json, on_key FROM welcome_send WHERE sc=? AND on_key BETWEEN ? AND ? ORDER BY on_key DESC LIMIT 1")
-    .bind(sc, addDays(on, -ABSORB_DAYS), addDays(on, ABSORB_DAYS)).first();
+    .bind(sc, addDays(on, -SAME), addDays(on, SAME)).first();
 
   async function sendFor(env, sc, { by = "system", resend = false, dry = false, base } = {}) {
     await ensure(env);
     const [crew, legs, cts] = await Promise.all([
-      env.DB.prepare("SELECT c.agency_id, c.first_name, c.last_name, c.rank_observed, COALESCE(NULLIF(o.email,''), c.email) AS email FROM crew c LEFT JOIN crew_override o ON o.agency_id = c.agency_id WHERE c.agency_id=?").bind(sc).first(),
+      env.DB.prepare("SELECT c.agency_id, c.first_name, c.last_name, c.rank_observed, c.redacted, COALESCE(NULLIF(o.email,''), c.email) AS email FROM crew c LEFT JOIN crew_override o ON o.agency_id = c.agency_id WHERE c.agency_id=?").bind(sc).first(),
       legsOf(env),
       contacts(env).catch(() => []),
     ]);
     if (!crew) return { ok: false, error: "not_found" };
+    if (crew.redacted) return { ok: false, error: "hidden" };   // a card Rita hid is emailed by nothing (8 Dec 2026 review)
     const ctx0 = welcomeContext({ crew, legs, today: today(), links: {} });
     if (!ctx0) return { ok: false, error: "no_running_contract" };
     const leg = currentLeg(legs, sc);
@@ -119,6 +129,7 @@ export function installWelcome(deps) {
     for (const leg of due) {
       if (await priorFor(env, leg.sc, leg.on)) continue;
       const r = await sendFor(env, leg.sc, { by: "auto" }).catch((e) => ({ ok: false, error: String(e && e.message || e).slice(0, 160) }));
+      if (r.error === "hidden") continue;   // Rita hid the card: nothing to send, nothing to report
       (r.sent ? report.sent : report.failed).push({ sc: leg.sc, ship: leg.ship, on: leg.on, error: r.error || null });
     }
     if (report.failed.length) {
@@ -137,7 +148,7 @@ export function installWelcome(deps) {
       const sc = String(b.agency_id || "").trim();
       if (!sc) return json({ error: "bad_request" }, 400);
       const r = await sendFor(env, sc, { by: who, resend: b.resend === true, dry: b.dry === true, base: env.HUB_ORIGIN || url.origin });
-      return json(r, r.ok ? 200 : r.error === "not_found" || r.error === "no_running_contract" ? 404 : r.error === "already_sent" ? 409 : r.error === "no_recipient" ? 422 : 502);
+      return json(r, r.ok ? 200 : r.error === "not_found" || r.error === "no_running_contract" || r.error === "hidden" ? 404 : r.error === "already_sent" ? 409 : r.error === "no_recipient" ? 422 : 502);
     }
     await ensure(env);
     const setS = (k, v) => env.DB.prepare("INSERT INTO app_setting (k,v) VALUES (?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v").bind(k, v).run();

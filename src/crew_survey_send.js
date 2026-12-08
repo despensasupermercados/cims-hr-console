@@ -14,6 +14,7 @@ import { composeSurveyReport } from "./crew_survey_pdf.js";
 import { shipCode, shipWord } from "./ship_codes.js";
 import { mdShort, mdParts, mdWords } from "./span_md.js";
 import { newHubToken, TOKEN_RX } from "./crew_hub_routes.js";
+import { ABSORB_DAYS } from "./counter_sync.js";
 
 export const INVITE_TEMPLATE = "hr.survey.invite.v1", ANSWERS_TEMPLATE = "hr.survey.answers.v1";
 export { SURVEY_DDL, SURVEY_ALTERS };
@@ -36,7 +37,11 @@ export const endedLegs = (legs) => (Array.isArray(legs) ? legs : []).filter((l) 
 export function installSurvey(deps) {
   const { ensure, boardLegs, sendMail, json, today, origin } = deps;
   const log = (env, who, action, detail) => env.DB.prepare("INSERT INTO activity_log (id,user_id,action,detail,at) VALUES (?,?,?,?,?)").bind("act_" + crypto.randomUUID(), who, action, String(detail).slice(0, 900), new Date().toISOString());
-  const crewOf = (env, sc) => env.DB.prepare("SELECT c.agency_id, c.first_name, c.last_name, COALESCE(NULLIF(o.email,''), c.email) AS email FROM crew c LEFT JOIN crew_override o ON o.agency_id = c.agency_id WHERE c.agency_id=?").bind(sc).first();
+  const crewOf = (env, sc) => env.DB.prepare("SELECT c.agency_id, c.first_name, c.last_name, c.redacted, COALESCE(NULLIF(o.email,''), c.email) AS email FROM crew c LEFT JOIN crew_override o ON o.agency_id = c.agency_id WHERE c.agency_id=?").bind(sc).first();
+  // ONE SURVEY PER CONTRACT, AS THE SCHEDULE SEES ONE (8 Dec 2026): Anthony Rey Batadlan was invited twice for one Voyager
+  // contract (22 and 29 Nov) and reminded twice — TDG moved his embark 16 -> 14 Apr between files and the guard matched the
+  // exact sign-on. A survey within ABSORB_DAYS of the sign-on is this contract's, like the welcome (priorFor).
+  const askedFor = (env, sc, on) => env.DB.prepare("SELECT id FROM crew_survey WHERE source='console' AND agency_id=? AND on_key BETWEEN ? AND ? LIMIT 1").bind(sc, addDays(on, -ABSORB_DAYS), addDays(on, ABSORB_DAYS)).first();
   const mailData = (row, link, todayS, reminder) => ({ first: firstWord(row.first || row.crew_name), ship: row.ship, shipShort: shortOf(row.ship), code: shipCode(row.ship), port: row.port || null,
     on: dmy(row.on_key), off: dmy(row.sign_off), aboard: aboardOf(row.on_key, row.sign_off), link, expires: dm(row.expires_at), today: dmy(todayS), reminder });
 
@@ -46,7 +51,9 @@ export function installSurvey(deps) {
     await ensure(env);
     const crew = await crewOf(env, leg.sc);
     if (!crew) return { ok: false, error: "not_found" };
+    if (crew.redacted) return { ok: false, error: "hidden" };   // a card Rita hid is emailed by nothing (8 Dec 2026 review)
     if (!emailOk(crew.email)) return { ok: false, error: "no_email" };
+    if (iso(leg.on) && await askedFor(env, leg.sc, iso(leg.on))) return { ok: false, error: "already_invited" };
     const id = "srv_" + crypto.randomUUID(), token = newHubToken(), now = new Date().toISOString(), t = today();
     const expires = addDays(t, SURVEY_LINK_DAYS) + "T23:59:59Z";
     const name = [crew.first_name, crew.last_name].filter(Boolean).join(" ").trim();
@@ -98,8 +105,13 @@ export function installSurvey(deps) {
     ]);
     const snap = Object.fromEntries((rs.results || []).map((r) => [r.agency_id, r]));
     const man = Object.fromEntries((ov.results || []).map((r) => [r.agency_id, r.status]));
-    const end = Object.fromEntries((ends.results || []).map((r) => [r.sc + "|" + r.on_key, r.reason]));
-    return (leg) => surveySkip({ rawStatus: snap[leg.sc] && (snap[leg.sc].raw_status || snap[leg.sc].status), status: man[leg.sc], endReason: end[leg.sc + "|" + iso(leg.on)] });
+    // the reason Rita recorded for THIS contract: keyed by its sign-on, matched within ABSORB_DAYS (TDG moves an embark by a
+    // day or two between files; an exact key asked a Performance / Medical end anyway — 8 Dec 2026 review)
+    const endsBy = {};
+    for (const r of ends.results || []) (endsBy[r.sc] = endsBy[r.sc] || []).push(r);
+    const endOf = (sc, on) => { const o = iso(on); if (!o) return undefined; const hit = (endsBy[sc] || []).filter((r) => iso(r.on_key) && Math.abs(Date.parse(r.on_key) - Date.parse(o)) <= ABSORB_DAYS * 86400000)
+      .sort((a, b) => Math.abs(Date.parse(a.on_key) - Date.parse(o)) - Math.abs(Date.parse(b.on_key) - Date.parse(o)))[0]; return hit ? hit.reason : undefined; };
+    return (leg) => surveySkip({ rawStatus: snap[leg.sc] && (snap[leg.sc].raw_status || snap[leg.sc].status), status: man[leg.sc], endReason: endOf(leg.sc, leg.on) });
   }
 
   // The daily run: 07:00 Miami time, the switch, the contracts that ended, one invitation each; then the reminders.
@@ -114,8 +126,9 @@ export function installSurvey(deps) {
     for (const leg of surveyDue(await boardLegs(env), today(), since)) {
       const why = skipOf(leg);
       if (why) { report.skipped.push({ sc: leg.sc, ship: leg.ship, off: iso(leg.off), why }); continue; } // listed on the report, Send anyway
-      if (await env.DB.prepare("SELECT 1 FROM crew_survey WHERE source='console' AND agency_id=? AND on_key=?").bind(leg.sc, iso(leg.on)).first()) continue;
+      if (await askedFor(env, leg.sc, iso(leg.on))) continue;
       const r = await invite(env, leg).catch((e) => ({ ok: false, error: String(e && e.message || e).slice(0, 160) }));
+      if (r.error === "hidden") continue;
       (r.sent ? report.invited : report.failed).push({ sc: leg.sc, ship: leg.ship, off: iso(leg.off), error: r.error || null });
     }
     const open = (await env.DB.prepare("SELECT * FROM crew_survey WHERE source='console' AND invited_at IS NOT NULL AND submitted_at IS NULL AND reminded_at IS NULL").all()).results || [];

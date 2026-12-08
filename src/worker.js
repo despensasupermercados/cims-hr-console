@@ -3683,7 +3683,9 @@ async function dismissedEarmarks(env) {
 // A TDG earmark the console has no card for becomes a console earmark (7 Oct 2026): the same card Rita would
 // have dragged there — sign-on = the hull's current printer's projected sign-off (else today), + 7 months.
 async function createEarmarkCard(env, { agencyId, ship, today }) {
-  return createProjection(env, { agencyId, ship, today: today || TODAY() }, { boardLegs, save: saveReliefAssignment, addMonths: addMonthsISO, turnarounds: fetchShipTurnarounds });
+  // the upload makes this card on its own: with no printer date to follow it is refused and listed ("place on the board"),
+  // never dated today (projection.js requireFollow, 8 Dec 2026)
+  return createProjection(env, { agencyId, ship, today: today || TODAY() }, { boardLegs, save: saveReliefAssignment, addMonths: addMonthsISO, turnarounds: fetchShipTurnarounds, requireFollow: true });
 }
 // A sign-off Rita CONFIRMED on a card the file absorbs (7 Oct 2026) is hers for that contract: filed under the
 // file's embark date so the seat keeps it ("that date stands until she changes it"). Nothing else is copied.
@@ -6752,7 +6754,7 @@ function cimsRender(){
     EM.add.forEach(function(it){L+=impCard(impEmWho(it)+'<div class=itxt>'+impEsc(it.text||"")+'</div>'+impSegN("earmark:"+it.id,impEmDef(it),["tell","hold","drop"],["Tell Joy (email)","Not yet","Drop mine"]));});L+='</div>';}
   if(EM.wait.length){L+='<div class=isec><h3>&#9875; Aboard another ship &mdash; TDG cannot earmark them yet</h3><div class=d>Your earmark stands. When a file shows the sign-off, this screen offers Tell Joy for it.</div>';
     EM.wait.forEach(function(it){L+=impCard(impEmWho(it)+'<div class=itxt>'+impEsc(it.text||"")+'</div>'+impSegN("earmark:"+it.id,"hold",["hold","drop"],["Keep waiting","Drop mine"],true));});L+='</div>';}
-  if(EM.tdg.length){L+='<div class=isec><h3>&#9873; TDG earmarks without a card</h3><div class=d>Each gets a console earmark on Apply (sign-on = the current printer&#8217;s projected sign-off, + 7 months); adjust the dates on the card afterwards.</div>';
+  if(EM.tdg.length){L+='<div class=isec><h3>&#9873; TDG earmarks without a card</h3><div class=d>Each gets a console earmark on Apply (sign-on = the current printer&#8217;s projected sign-off, + 7 months); adjust the dates on the card afterwards. A ship whose printer has no sign-off date gets no card: place them on the board.</div>';
     EM.tdg.forEach(function(it){L+=impCard('<div class=iwho>'+impEsc(it.name||it.sc)+' <span class=iid>'+impEsc(it.sc)+'</span></div><div class=itxt>TDG earmarks them for '+impEsc(it.ship)+'</div>'+impSegN("tdgmark:"+it.sc,"add",["add","skip"],["Add earmark","Skip"],true));});L+='</div>';}
   if(g.ship_flag.length){L+='<div class=isec><h3>&#9875; Ship allocation &mdash; the file disagrees with your board</h3><div class=d>The ship in the file goes on the crew card by default (TDG is the source). Choose Keep board to hold yours.</div>';
     g.ship_flag.forEach(function(it){L+=impCard('<div class=iwho>'+impWho(it.agency_id)+'</div>'+impDiff("Current ship",it.old,it.new,impTag("agency reports","amber"))+impSeg("ship:"+it.agency_id,"take","take","flag","Take TDG","Keep board"));});L+='</div>';}
