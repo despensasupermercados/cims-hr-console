@@ -3459,7 +3459,9 @@ const CC_VISIT_JOIN = " LEFT JOIN contract_visit v ON v.sc = c.sc AND v.on_key =
 // "embark|debark|visit kind" joined by ";" — completedSince counts the debarks after the as-of date.
 const CC_VISIT_BASE = ", v.kind AS tdg_vkind, t.sc AS v_trainer, w.first_name AS v_fn, w.last_name AS v_ln";
 const CC_VISIT_COLS = CC_VISIT_BASE +
-  ", (SELECT group_concat(substr(k.embarked_at,1,10) || '|' || COALESCE(substr(k.debarked_at,1,10),'') || '|' || COALESCE((SELECT cv.kind FROM contract_visit cv WHERE cv.sc = k.sc AND cv.on_key = substr(k.embarked_at,1,10)),''), ';') FROM registry_contract k WHERE k.sc = c.sc AND k.closed_run_at IS NOT NULL) AS kept_offs";
+  // every kept row of the crew, the file's own (open, closed '') included, with its hull and the day a file closed it, so the
+  // count folds a re-dated copy the way the schedule does (8 Dec 2026, contract_count.keptSince); only closed rows are counted
+  ", (SELECT group_concat(substr(k.embarked_at,1,10) || '|' || COALESCE(substr(k.debarked_at,1,10),'') || '|' || COALESCE((SELECT cv.kind FROM contract_visit cv WHERE cv.sc = k.sc AND cv.on_key = substr(k.embarked_at,1,10)),'') || '|' || COALESCE(k.vessel,'') || '|' || COALESCE(k.closed_run_at,''), ';') FROM registry_contract k WHERE k.sc = c.sc) AS kept_offs";
 const CC_WITH_OFF_SQL = "SELECT c.sc, c.completed, c.as_of, r.debarked_at AS tdg_off, r.embarked_at AS tdg_on" + CC_VISIT_COLS + " FROM contract_count c LEFT JOIN registry_snapshot r ON r.agency_id = c.sc" + CC_VISIT_JOIN;
 const CC_ONE_WITH_OFF_SQL = "SELECT c.sc, c.completed, c.as_of, r.debarked_at AS tdg_off, r.embarked_at AS tdg_on" + CC_VISIT_COLS + " FROM contract_count c LEFT JOIN registry_snapshot r ON r.agency_id = c.sc" + CC_VISIT_JOIN + " WHERE c.sc=?";
 // The same reads without the kept record: a database whose registry_contract is not made yet (the import's guard makes it)
@@ -3468,7 +3470,7 @@ const CC_WITH_OFF_SQL_BASE = CC_WITH_OFF_SQL.replace(CC_VISIT_COLS, CC_VISIT_BAS
 const CC_ONE_WITH_OFF_SQL_BASE = CC_ONE_WITH_OFF_SQL.replace(CC_VISIT_COLS, CC_VISIT_BASE);
 const ccRowOf = (r) => {
   const shore = isShoreCrew({ agency_id: r.sc, first_name: r.v_fn, last_name: r.v_ln, trainer: !!r.v_trainer });
-  const kept = String(r.kept_offs || "").split(";").filter(Boolean).map((x) => { const [on, off, kind] = x.split("|"); return { on, off: off || null, visit: kind === "visit" || (kind !== "contract" && shore) }; });
+  const kept = String(r.kept_offs || "").split(";").filter(Boolean).map((x) => { const [on, off, kind, vessel, closed] = x.split("|"); return { on, off: off || null, visit: kind === "visit" || (kind !== "contract" && shore), vessel: vessel || null, closed: closed || null, open: closed === "" }; });
   return { debarked_at: r.tdg_off, embarked_at: r.tdg_on, visit: r.tdg_vkind === "visit" || (r.tdg_vkind !== "contract" && shore), kept };
 };
 // sc -> { completed, as_of, added } from the last count import; {} until one has been applied. Read inside a

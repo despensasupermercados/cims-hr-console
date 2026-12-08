@@ -106,3 +106,40 @@ test("night watch 6 Dec: two kept rows of one re-dated contract are one contract
   const hulls = keptLegs({ kept: [kept[1], { ...kept[0], vessel: "MV LIBERTY OF THE SEAS", debarked_at: "2026-04-15" }], registry: [], edits: [], vessels: V });
   assert.equal(hulls.length, 2, "another hull is another contract");
 });
+
+// 8 DEC 2026: THE COUNT FOLDS A RE-DATED CONTRACT LIKE THE SCHEDULE DOES (#404 folded the schedule only). TDG re-dated
+// Batadlan's Voyager embark 14 -> 16 Apr; both copies are kept. Once both carry TDG's debark — or the newer copy is still the
+// file's own row — the count added one per copy. Rows as stored on 6 Dec 2026, with the debark TDG gave on 22 Nov.
+test("8 Dec: the count folds the copies of one re-dated contract (Batadlan, Voyager) — the same rule as the schedule", () => {
+  const asOf = "2026-10-08", today = "2026-12-08", V = "MV VOYAGER OF THE SEAS";
+  const old = { on: "2026-04-14", off: "2026-11-13", vessel: V, closed: "2026-11-22T09:53:58.730Z" };
+  const nw = { on: "2026-04-16", off: "2026-11-13", vessel: V, closed: "2026-11-28T17:25:58.351Z" };
+  assert.equal(completedSince(asOf, { debarked_at: null, embarked_at: null, kept: [old, nw] }, today), 1, "both copies closed: one contract");
+  assert.equal(completedSince(asOf, { debarked_at: null, embarked_at: null, kept: [nw, old] }, today), 1, "either order");
+  // the 22 Nov state: the file still carries the 16 Apr copy (open) with its debark, the 14 Apr copy closed with one too
+  assert.equal(completedSince(asOf, { debarked_at: "2026-11-13", embarked_at: "2026-04-16", kept: [old, { ...nw, closed: null, open: true }] }, today), 1, "the file's own row and a closed copy: one contract");
+  // two real contracts on one hull, and a contract on another hull, still count
+  assert.equal(completedSince(asOf, { debarked_at: null, embarked_at: null, kept: [nw, { on: "2026-02-01", off: "2026-10-20", vessel: V, closed: "2026-10-25T00:00:00Z" }] }, today), 2);
+  assert.equal(completedSince(asOf, { debarked_at: null, embarked_at: null, kept: [nw, { ...old, vessel: "MV LIBERTY OF THE SEAS" }] }, today), 2);
+});
+
+test("8 Dec: the count's SQL hands the vessel and the open copy to the fold (Batadlan's rows on real SQLite)", { skip: !DatabaseSync }, async () => {
+  const SRC = readFileSync(new URL("../src/worker.js", import.meta.url), "utf-8");
+  const TMP = new URL(`../src/__kept2_${process.pid}__.mjs`, import.meta.url);
+  writeFileSync(TMP, SRC + "\nexport { contractCountMap };\n", "utf-8");
+  let W; try { W = await import(TMP.href); } finally { unlinkSync(TMP); }
+  const d = new DatabaseSync(":memory:");
+  d.exec(`CREATE TABLE contract_count (sc TEXT PRIMARY KEY, completed INTEGER NOT NULL, as_of TEXT);
+    CREATE TABLE registry_snapshot (agency_id TEXT PRIMARY KEY, embarked_at TEXT, debarked_at TEXT);
+    CREATE TABLE contract_visit (sc TEXT NOT NULL, on_key TEXT NOT NULL, set_at TEXT, kind TEXT DEFAULT 'visit', PRIMARY KEY (sc, on_key));
+    CREATE TABLE crew_trainer (sc TEXT PRIMARY KEY, set_at TEXT);
+    CREATE TABLE crew (agency_id TEXT, first_name TEXT, last_name TEXT);
+    CREATE TABLE registry_contract (sc TEXT NOT NULL, embarked_at TEXT NOT NULL, vessel TEXT, debarked_at TEXT, name TEXT, first_run_at TEXT NOT NULL, last_run_at TEXT NOT NULL, closed_run_at TEXT, PRIMARY KEY (sc, embarked_at));
+    INSERT INTO contract_count VALUES ('SC-0038360', 5, '2026-10-08');
+    INSERT INTO crew VALUES ('SC-0038360', 'Anthony Rey', 'Batadlan');
+    INSERT INTO registry_snapshot VALUES ('SC-0038360', '2026-04-16', '2026-11-13');
+    INSERT INTO registry_contract VALUES ('SC-0038360', '2026-04-14', 'MV VOYAGER OF THE SEAS', '2026-11-13', 'A', '2026-11-15T16:02:59.427Z', '2026-11-15T16:02:59.427Z', '2026-11-22T09:53:58.730Z'),
+      ('SC-0038360', '2026-04-16', 'MV VOYAGER OF THE SEAS', '2026-11-13', 'A', '2026-11-22T09:53:58.730Z', '2026-11-22T09:53:58.730Z', NULL);`);
+  const env = { DB: { prepare: (sql) => { const st = (a = []) => ({ bind: (...x) => st(x), all: async () => ({ results: d.prepare(sql).all(...a) }), first: async () => d.prepare(sql).get(...a) ?? null }); return st(); } } };
+  assert.equal((await W.contractCountMap(env))["SC-0038360"].added, 1, "the file's 16 Apr row and the closed 14 Apr copy are one contract");
+});

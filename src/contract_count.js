@@ -145,14 +145,29 @@ function snapshotPlus(row, o, a, t, e) {
 // training visit, adds one — unless the crew embarked again within GAP_DAYS (21) of that debark: a transfer, one contract,
 // counted when its last leg ends. Only TDG's debark counts; a contract the file merely stopped carrying adds nothing.
 const TRANSFER_DAYS = 21;
+// ONE CONTRACT TDG RE-DATED IS ONE CONTRACT, here as in the schedule (ship_leg_source.keptLegs, #404; 8 Dec 2026). TDG moved
+// Batadlan's Voyager embark 14 -> 16 Apr and both rows are kept: a copy whose embark is within SAME_CONTRACT_DAYS of another
+// row of the same crew on the same hull — the row the current file still carries (open), or a copy a later file closed —
+// is that contract, never one more. k.open marks the file's own row (counted through the snapshot, never here);
+// k.vessel / k.closed come from the kept record; a row without a vessel (older reads, tests) is never folded.
+const SAME_CONTRACT_DAYS = 7; // = counter_sync.ABSORB_DAYS, the window the schedule folds with
+const vesselKey = (v) => String(v || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+const rankOf = (k) => [k.open ? "~" : String(k.closed || ""), isoD(k.off) ? 1 : 0, isoD(k.on) || ""];
+const newerThan = (a, b) => { const x = rankOf(a), y = rankOf(b); for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] > y[i]; return false; };
+function supersededCopy(k, all) {
+  const v = vesselKey(k.vessel), on = isoD(k.on); if (!v || !on) return false;
+  return all.some((o) => o !== k && vesselKey(o.vessel) === v && isoD(o.on) && Math.abs(dayNum(isoD(o.on)) - dayNum(on)) <= SAME_CONTRACT_DAYS && newerThan(o, k));
+}
 function keptSince(a, row, t) {
-  const kept = row && typeof row === "object" && Array.isArray(row.kept) ? row.kept : [];
+  const all = row && typeof row === "object" && Array.isArray(row.kept) ? row.kept.filter(Boolean) : [];
+  const kept = all.filter((k) => !k.open);
   if (!kept.length) return 0;
-  const embarks = kept.map((k) => isoD(k && k.on)).concat([isoD(row.embarked_at || null)]).filter(Boolean);
+  const embarks = all.map((k) => isoD(k && k.on)).concat([isoD(row.embarked_at || null)]).filter(Boolean);
   let n = 0;
   for (const k of kept) {
     const on = isoD(k && k.on), off = isoD(k && k.off);
     if (!on || !off || !/^\d{4}-\d{2}-\d{2}$/.test(off) || off <= a || (t && off > t) || on > off || k.visit) continue;
+    if (supersededCopy(k, all)) continue;
     if (embarks.some((x) => x > off && dayNum(x) - dayNum(off) <= TRANSFER_DAYS)) continue;
     n++;
   }
