@@ -1926,6 +1926,11 @@ Score Card — read only —, the upload review / profile / dashboard), every fi
   transfer is not asked** (another leg of the same crew starting within 21 days of the sign-off, never a visit).
 - **The welcome's same-contract window is at least its late window** (`WELCOME_LATE_DAYS` = 10): a welcome on the card's
   date and a TDG embark 8–10 days later was two welcomes.
+- **...and on the same SHIP** (`welcome_send.ship`, migrations/0045 + `WELCOME_ALTERS` through `addColumn` in the guard;
+  pinned by `test/bughunt_1208_welcome.test.js`): the wrong Xcel welcome of 6 Dec sat three days before Purnama's Getaway
+  card (9 Dec), so once Rita ticks that date the any-ship window would have swallowed his real welcome. A welcome inside the
+  window on another ship is another contract; a row written before the column reads its ship from its activity_log line
+  (all 18 production rows have one); a row whose ship cannot be read still counts as the same contract.
 - **A crew Rita hid (Hide card, `crew.redacted`) is emailed by nothing** — the survey and the welcome had no check (the
   auto-send, house pass and GSM paths did); the run skips them without a failure row.
 - Left as designed: the reliever's handover pass is keyed by the outgoing's sign-off, so a moved date sends the reliever the

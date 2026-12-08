@@ -81,7 +81,7 @@ import * as AUDIT_ICON_FILES from "./audit_brand_icons.js";
 import { ensureAuditTables, AUDIT_DDL } from "./audit_store.js";
 import { installHub, HUB_DDL } from "./crew_hub_routes.js";
 import { hubHomePage, HUB_HOST } from "./crew_hub.js";
-import { installWelcome, WELCOME_DDL } from "./welcome_send.js";
+import { installWelcome, WELCOME_DDL, WELCOME_ALTERS } from "./welcome_send.js";
 import { installSurvey, SURVEY_DDL, SURVEY_ALTERS } from "./crew_survey_send.js";
 
 // The ship's printshop mailbox is copied on the instructions email (26 Oct 2026): cims-timecard ship_contact, read only.
@@ -118,7 +118,7 @@ const _hub = installHub({ ensure: ensureHubLink, boardLegs: (env) => boardLegs(e
   contacts: (env) => (env.TIMECARD_DB ? env.TIMECARD_DB.prepare("SELECT client, ship, code, email, role FROM ship_contact").all().then((r) => r.results || []) : Promise.resolve([])) });
 // The welcome send (19 Oct 2026, src/welcome_send.js): the ship's mailbox (cims-timecard ship_contact, read only) + the
 // personal address, nothing attached; once per contract; the daily run is OFF until switched on (Automation · Welcome).
-const ensureWelcome = memoEnsure(async (env) => { await ensureHubLink(env); await env.DB.prepare("CREATE TABLE IF NOT EXISTS app_setting (k TEXT PRIMARY KEY, v TEXT)").run(); for (const q of WELCOME_DDL) await env.DB.prepare(q).run(); }, WELCOME_DDL.join("\n"));
+const ensureWelcome = memoEnsure(async (env) => { await ensureHubLink(env); await env.DB.prepare("CREATE TABLE IF NOT EXISTS app_setting (k TEXT PRIMARY KEY, v TEXT)").run(); for (const q of WELCOME_DDL) await env.DB.prepare(q).run(); for (const q of WELCOME_ALTERS) await addColumn(env, q); }, WELCOME_DDL.concat(WELCOME_ALTERS).join("\n"));
 const _welcome = installWelcome({ ensure: ensureWelcome, boardLegs: (env) => boardLegs(env), linkFor: (env, sc, who) => _hub.linkFor(env, sc, who),
   contacts: (env) => (env.TIMECARD_DB ? env.TIMECARD_DB.prepare("SELECT client, ship, code, email, role FROM ship_contact").all().then((r) => r.results || []) : Promise.resolve([])),
   sendMail: sendViaMailer, json, today: () => TODAY(), origin: (env) => env.HUB_ORIGIN || "https://cims.work" });
