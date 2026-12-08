@@ -20,6 +20,7 @@
 // Pure: no IO. Everything here is unit-tested, and the importer route in worker.js is the only writer.
 
 import { tierContracts } from "./ledger.js";
+import { REDATE_DAYS } from "./counter_sync.js";
 import { buildBridge, bridgeName, splitCollisions } from "./keymanimport.js";
 
 const norm = (s) => String(s == null ? "" : s).toLowerCase().replace(/[^a-z]/g, "");
@@ -150,7 +151,8 @@ const TRANSFER_DAYS = 21;
 // row of the same crew on the same hull — the row the current file still carries (open), or a copy a later file closed —
 // is that contract, never one more. k.open marks the file's own row (counted through the snapshot, never here);
 // k.vessel / k.closed come from the kept record; a row without a vessel (older reads, tests) is never folded.
-const SAME_CONTRACT_DAYS = 7; // = counter_sync.ABSORB_DAYS, the window the schedule folds with
+// = counter_sync.REDATE_DAYS since 8 Dec 2026: the schedule folds a re-dated kept copy within a month (keptLegs), so does the count
+const SAME_CONTRACT_DAYS = REDATE_DAYS;
 const vesselKey = (v) => String(v || "").toLowerCase().replace(/[^a-z0-9]/g, "");
 const rankOf = (k) => [k.open ? "~" : String(k.closed || ""), isoD(k.off) ? 1 : 0, isoD(k.on) || ""];
 const newerThan = (a, b) => { const x = rankOf(a), y = rankOf(b); for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] > y[i]; return false; };
@@ -162,13 +164,18 @@ function keptSince(a, row, t) {
   const all = row && typeof row === "object" && Array.isArray(row.kept) ? row.kept.filter(Boolean) : [];
   const kept = all.filter((k) => !k.open);
   if (!kept.length) return 0;
-  const embarks = all.map((k) => isoD(k && k.on)).concat([isoD(row.embarked_at || null)]).filter(Boolean);
+  // A successor that makes this a transfer (8 Dec 2026 review): a later embark within TRANSFER_DAYS of the debark that ends
+  // the contract in its turn — the file's own row (running, or debarked: counted there) or a kept copy TDG debarked — and
+  // never a training visit. A last leg the file closed WITHOUT a debark suppressed the first leg and was never counted itself;
+  // a trainer's teaching visit 10 days after a full contract hid that contract.
+  const successors = all.filter((k) => !k.visit && isoD(k.on) && (k.open || isoD(k.off))).map((k) => isoD(k.on))
+    .concat(isoD(row.embarked_at || null) && !row.visit ? [isoD(row.embarked_at)] : []);
   let n = 0;
   for (const k of kept) {
     const on = isoD(k && k.on), off = isoD(k && k.off);
     if (!on || !off || !/^\d{4}-\d{2}-\d{2}$/.test(off) || off <= a || (t && off > t) || on > off || k.visit) continue;
     if (supersededCopy(k, all)) continue;
-    if (embarks.some((x) => x > off && dayNum(x) - dayNum(off) <= TRANSFER_DAYS)) continue;
+    if (successors.some((x) => x > off && dayNum(x) - dayNum(off) <= TRANSFER_DAYS)) continue;
     n++;
   }
   return n;

@@ -9,7 +9,7 @@
 // frozen SHIP_HISTORY code constant, fail-safe.
 
 import { fetchCounterLegs } from "./counter_legs.js";
-import { ABSORB_DAYS } from "./counter_sync.js";
+import { ABSORB_DAYS, REDATE_DAYS } from "./counter_sync.js";
 import { VESSEL_REF } from "./vessel_ref.js";
 import { buildShipKeys, canonShipWith, normShip, AZAMARA_SHORT } from "./shipname.js";
 import { normalizeStatus } from "./crewimport.js";
@@ -337,6 +337,7 @@ export const CONTRACT_MONTHS = 7;
 export const AZAMARA_CONTRACT_MONTHS = 5;
 const SHIP_KEYS = buildShipKeys(VESSEL_REF);
 const dayOf = (s) => (/^\d{4}-\d{2}-\d{2}/.test(String(s || "")) ? String(s).slice(0, 10) : null);
+const addDaysIso = (d, n) => { const x = new Date(d + "T00:00:00Z"); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
 const shipKey = (s) => normShip(canonShipWith(s, SHIP_KEYS) || s || "");
 function daysApart(a, b) {
   const x = dayOf(a), y = dayOf(b);
@@ -463,7 +464,10 @@ export function markAssignmentVisits(asg, visits, trainers) {
 // Pure. kept = [{ sc, embarked_at, vessel, debarked_at, closed_run_at, name }].
 export async function fetchKeptContracts(env) {
   try {
-    const { results } = await env.DB.prepare("SELECT sc, embarked_at, vessel, debarked_at, closed_run_at, name FROM registry_contract WHERE closed_run_at IS NOT NULL").all();
+    // closed rows, and a row TDG gave a debark that the latest file still carries (8 Dec 2026 review: Gayda's file row is
+    // Earmarked for her next ship beside her Voyager contract's dates, so the schedule drew that contract nowhere — her
+    // statement and profile lost it). A row the file's own ended leg already draws (same hull, REDATE_DAYS) is skipped in keptLegs.
+    const { results } = await env.DB.prepare("SELECT sc, embarked_at, vessel, debarked_at, closed_run_at, name FROM registry_contract WHERE closed_run_at IS NOT NULL OR debarked_at IS NOT NULL").all();
     return results || [];
   } catch (e) { return []; }   // the table is made by the import's guard; until then nothing is kept
 }
@@ -471,7 +475,11 @@ export function keptLegs({ kept, registry, edits, vessels, visits, trainers } = 
   const vmap = visitMap(visits), tset = trainerSet(trainers);
   const brandOf = {};
   for (const v of (vessels || [])) if (v && v.name) brandOf[shipKey(v.name)] = BRAND_SHORT[v.brand] || v.brand || null;
-  const near = (a, b) => { const g = daysApart(a, b); return g != null && Math.abs(g) <= ABSORB_DAYS; };
+  // RE-DATED BY MORE THAN A WEEK IS STILL ONE CONTRACT (8 Dec 2026 review): the window between kept rows, and between a kept
+  // row and the current file's row on the same hull, is REDATE_DAYS — a 6 -> 16 Apr re-date left a phantom 6 Apr -> <file
+  // date> contract that opened first on the Score Card and made the real one `already_scored`.
+  const redated = (a, b) => { const g = daysApart(a, b); return g != null && Math.abs(g) <= REDATE_DAYS; };
+  const near = (a, b) => { const g = daysApart(a, b); return g != null && Math.abs(g) <= ABSORB_DAYS; };   // Rita's edit for it
   // ONE CONTRACT TDG RE-DATED IS ONE CONTRACT, also between two kept rows (night watch, 6 Dec 2026): TDG moved Batadlan's
   // Voyager embark 14 -> 16 Apr between files, both rows were kept and later closed, and both were drawn — the survey asked
   // him twice. Of two rows for the same crew and hull with embarks within ABSORB_DAYS, the copy the later file carried stands
@@ -480,20 +488,29 @@ export function keptLegs({ kept, registry, edits, vessels, visits, trainers } = 
   const newer = (a, b) => { const x = rank(a), y = rank(b); for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] > y[i]; return false; };
   const all = (kept || []).filter((k) => k && k.sc && dayOf(k.embarked_at) && k.vessel);
   const superseded = (k) => all.some((o) => o !== k && o.sc === k.sc && shipKey(o.vessel) === shipKey(k.vessel)
-    && near(dayOf(o.embarked_at), dayOf(k.embarked_at)) && newer(o, k));
+    && redated(dayOf(o.embarked_at), dayOf(k.embarked_at)) && newer(o, k));
   const out = [];
   for (const k of (kept || [])) {
     const on = dayOf(k && k.embarked_at); if (!k || !k.sc || !on || !k.vessel) continue;
     if (superseded(k)) continue;
     const ship = canonShipWith(k.vessel, SHIP_KEYS) || String(k.vessel).trim();
     const key = shipKey(ship);
-    if ((registry || []).some((r) => r && r.sc === k.sc && shipKey(r.ship) === key && near(r.on, on))) continue;
+    if ((registry || []).some((r) => r && r.sc === k.sc && shipKey(r.ship) === key && redated(r.on, on))) continue;
     let off = dayOf(k.debarked_at), offSource = "tdg", offAt = dayOf(k.closed_run_at);
     if (!off || off < on) {
       const e = (edits || []).filter((x) => x && x.sc === k.sc && x.on_key && near(x.on_key, on) && dayOf(x.sign_off) && dayOf(x.sign_off) >= on)
         .sort((a, b) => Math.abs(daysApart(a.on_key, on)) - Math.abs(daysApart(b.on_key, on)))[0];
       if (e) { off = dayOf(e.sign_off); offSource = "rita"; offAt = String(e.updated_at || "").slice(0, 10) || null; }
       else { off = dayOf(k.closed_run_at); offSource = "file"; }
+    }
+    // "ENDED PER TDG FILE" NEVER RUNS INTO THE NEXT CONTRACT (8 Dec 2026 review): the file that drops a contract usually shows
+    // the crew's next embark already (a transfer, or the next ship), so the drop date overlapped it — a transfer read as two
+    // contracts and the Score Card scored the first leg alone. A sign-off only the file's date gives ends the day before the
+    // crew's next embark on any hull, when that embark is earlier (TDG's own date, like the cross-over).
+    if (offSource === "file") {
+      const nexts = [].concat((registry || []).filter((r) => r && r.sc === k.sc && !r.visit).map((r) => dayOf(r.on)), all.filter((o) => o !== k && o.sc === k.sc).map((o) => dayOf(o.embarked_at)))
+        .filter((d) => d && d > on).sort();
+      if (nexts[0] && nexts[0] <= off) off = addDaysIso(nexts[0], -1);
     }
     if (!off || off < on) continue;
     const leg = { ship, name: k.name || null, sc: k.sc, ours: true, on, off, is_current: false, offSource, offAt, source: "registry", kept: true,
