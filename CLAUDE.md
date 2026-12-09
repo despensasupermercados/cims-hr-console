@@ -1017,6 +1017,30 @@ Worker reads SharePoint itself (Microsoft Graph; the app registration and secret
   every year — Miguel, 16 Oct 2026: "I kept it all at 15000 per month"); NO budget for
   shoreside or the training centre — those views show the year against the previous year (YoY), never a budget; TDG's "W"
   line on Azamara Quest stays as TDG wrote it ("leave the W as it is").
+- **THE MONTHLY TRAVEL EMAIL** (Miguel, 8 Dec 2026, on a dashboard email built from Rita's workbook: "send that email to
+  rita and myself .. keep the numbers coz I will give u the file for next year so u can do a YOY comparison as well .. this
+  should be monthly"; 9 Dec 2026: "make this email the last Monday of the month instead", "wire all and make it ready"; Brain
+  recUQNMtgQWjvxoYM, recoyjQaL7mwfDFJH). `src/travel_monthly.js` (the model, pure), `src/emails/hr.travel.monthly.v1.js`
+  (canonical letterhead, the Daylight report layout; he asked for the detail, so Jan–Dec and the breakdowns are listed in
+  full), `src/travel_monthly_send.js`; pinned by `test/travel_monthly.test.js`. **When**: the hourly cron, the LAST MONDAY of
+  the month at 08:00 Europe/Budapest, once a month (`data_meta` `travel_monthly_last_sent` = YYYY-MM); a missed hour or day is
+  caught up inside the same month; a mail that did not go is not stamped and goes the next hour. **Who**: `TRAVEL_REPORT_TO`
+  (`wrangler.toml`: Rita and Miguel); unset = not sent, never a guess. **What**: the Travel tab's own read (`apiTravel`'s
+  object + `training_cost`), nothing parsed or reconciled again — crew travel against the flat $15,000 (the months posted
+  only), last year's same months beside everything, cost per movement (a ledger row with a cost), shoreside and the training
+  centre with no budget, category, cruise line, ships. A January send reports the year just closed (`reportYear`: "always
+  January to December"). **A month not in the workbook on file is said, never counted** (`coveredMonths`); **a THIN month is
+  neither** (`postedMonths`, `THIN_SHARE` = 0.3): the workbook of 8 Dec 2026 listed October ($1,762) and November ($156) with
+  the costs not typed in, and as budget months they read "34% under budget" — the last months on file, walking back, that are
+  under 30% of the median of the months before them are shown, marked "thin" and left out of every total until posted. Only
+  the tail; nothing is corrected (§6); the email says the rule. **The numbers are kept**: each send writes the month's
+  figures, no names, to `data_meta` `travel_monthly:<YYYY-MM>` (`snapshotOf`) — and the ledger itself keeps every year loaded
+  (2025 is the bundled history), which is what next year's comparison reads. **The workbook reaches the console by email**
+  (sga@cims.work, the intake above) or Upload data; the email tells its readers when the file on hand is behind.
+  `GET /api/travel/monthly/preview` shows this month's email with today's data (signed in, sends nothing);
+  `POST /api/travel/monthly/send` is a dry run unless `send`, `{send, test}` mails ONE copy to the person asking and stamps
+  nothing, a real send stamps the month so the cron does not repeat it. This repository is public: no render with real
+  names or spend is committed.
 - Not money (§1). The Travel tab is a reference read (§10b), never an invoice source.
 
 ## 10i. THE SIGN-OFF INSTRUCTIONS EMAIL, 14 DAYS OUT — Miguel + Rita, 16 Oct 2026

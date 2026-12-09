@@ -82,6 +82,7 @@ import { ensureAuditTables, AUDIT_DDL } from "./audit_store.js";
 import { installHub, HUB_DDL } from "./crew_hub_routes.js";
 import { hubHomePage, HUB_HOST } from "./crew_hub.js";
 import { installWelcome, WELCOME_DDL, WELCOME_ALTERS } from "./welcome_send.js";
+import { installTravelMonthly } from "./travel_monthly_send.js";
 import { installSurvey, SURVEY_DDL, SURVEY_ALTERS } from "./crew_survey_send.js";
 
 // The ship's printshop mailbox is copied on the instructions email (26 Oct 2026): cims-timecard ship_contact, read only.
@@ -122,6 +123,15 @@ const ensureWelcome = memoEnsure(async (env) => { await ensureHubLink(env); awai
 const _welcome = installWelcome({ ensure: ensureWelcome, boardLegs: (env) => boardLegs(env), linkFor: (env, sc, who) => _hub.linkFor(env, sc, who),
   contacts: (env) => (env.TIMECARD_DB ? env.TIMECARD_DB.prepare("SELECT client, ship, code, email, role FROM ship_contact").all().then((r) => r.results || []) : Promise.resolve([])),
   sendMail: sendViaMailer, json, today: () => TODAY(), origin: (env) => env.HUB_ORIGIN || "https://cims.work" });
+// The monthly travel dashboard email (src/travel_monthly_send.js; Miguel, 8-9 Dec 2026): the last Monday of the month,
+// 08:00 Budapest, to TRAVEL_REPORT_TO, from what the Travel tab reads. data_meta holds the month's stamp and its figures.
+const _metaReady = memoEnsure(async (env) => { await env.DB.prepare("CREATE TABLE IF NOT EXISTS data_meta (k TEXT PRIMARY KEY, v TEXT)").run(); });
+const _travelMonthly = installTravelMonthly({
+  travel: async (env) => (await apiTravel(env, new URL("https://cims.work/api/travel"))).json(),
+  training: async (env) => { await ensureSga(env); return (await env.DB.prepare("SELECT year, month, rental, utilities, hotel, air, other, bank_charge, total FROM training_cost").all()).results || []; },
+  getMeta: async (env, k) => { await _metaReady(env); const r = await env.DB.prepare("SELECT v FROM data_meta WHERE k=?").bind(k).first(); return r ? r.v : null; },
+  setMeta: async (env, k, v) => { await _metaReady(env); await env.DB.prepare("INSERT INTO data_meta (k,v) VALUES (?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v").bind(k, v).run(); },
+  send: sendViaMailer, log: logActivity, now: () => new Date() });
 // The end-of-contract crew survey (Miguel, 22–23 Oct 2026, src/crew_survey_send.js): /hub/survey/<token> public, the
 // Reports › Crew survey page and the Automation switch signed in; the daily run is OFF until switched on. Feedback only (§1).
 const ensureSurvey = memoEnsure(async (env) => { await env.DB.prepare("CREATE TABLE IF NOT EXISTS app_setting (k TEXT PRIMARY KEY, v TEXT)").run(); for (const q of SURVEY_DDL) await env.DB.prepare(q).run(); for (const q of SURVEY_ALTERS) await addColumn(env, q); }, SURVEY_DDL.concat(SURVEY_ALTERS).join("\n"));
@@ -383,6 +393,8 @@ export default {
         if (p === "/api/travel")     return apiTravel(env, url);
         if (p === "/api/travel/import" && request.method === "POST") return apiTravelImport(request, env, session);
         if (p === "/api/travel/ack" && request.method === "POST") return apiTravelAck(request, env, session);
+        if (p === "/api/travel/monthly/preview") { const m = await _travelMonthly.preview(env); return new Response(m.html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } }); }
+        if (p === "/api/travel/monthly/send" && request.method === "POST") return json(await _travelMonthly.sendNow(env, session, await request.json().catch(() => ({}))));
         if (p === "/api/sga")        return apiSga(env);
         if (p === "/api/sga/import" && request.method === "POST") return apiSgaImport(request, env, session);
         if (p === "/api/sga/archive" && request.method === "POST") return apiSgaArchive(request, env, session);
@@ -516,6 +528,8 @@ if (ctx && ctx.waitUntil) ctx.waitUntil(ensureRegistrySnapshot(env).then(() => m
     if (ctx && ctx.waitUntil) ctx.waitUntil(_welcome.run(env, event).catch(function (e) { console.error("welcome_send", (e && e.stack) || e); }));
     // The end-of-contract crew survey, 3 days after the sign-off (src/crew_survey_send.js), when its switch is on.
     if (ctx && ctx.waitUntil) ctx.waitUntil(_survey.run(env, event).catch(function (e) { console.error("crew_survey", (e && e.stack) || e); }));
+    // The monthly travel dashboard email, the last Monday of the month at 08:00 Budapest (src/travel_monthly_send.js).
+    if (ctx && ctx.waitUntil) ctx.waitUntil(_travelMonthly.run(env, event).catch(function (e) { console.error("travel_monthly", (e && e.stack) || e); }));
     // SBM review sweep (T-7 invite / T-4 reminder). Guarded so a sweep failure can never break the existing cron.
     if (ctx && ctx.waitUntil) ctx.waitUntil(_sbm.sbmDailySweep(env).catch(function (e) { console.error("sbm_sweep", (e && e.stack) || e); }));
     // Printshop Audit sweep: 12-hour reminder, 24-hour overdue note to the auditor, reads that did not finish (audit_request.js).
