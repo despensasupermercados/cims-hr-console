@@ -96,6 +96,9 @@ SP_TRAVEL_PATH = "1. ACCOUNTING/Travel Expenses Crew"
 # tdgcm.ph added 23 Nov 2026 (Miguel: "add the tdgcm.ph also"): TDG's accounting sends the bill itself from @tdgcm.ph with
 # sga@cims.work in Cc (first one: Nympha Alimorong, "TCM DG3 Vessels OCTOBER 2026 SGA", 23 Nov 2026), as Miguel asked
 # them to on 15 Oct 2026. The repo's older examples say tdgcrew.com; the domain TDG actually mails from is tdgcm.ph.
+# The monthly travel dashboard email (src/travel_monthly_send.js; Miguel, 8 Dec 2026: "send that email to rita and myself";
+# 9 Dec 2026: "the last Monday of the month"). Who receives it. Unset = it is not sent, never a guess.
+TRAVEL_REPORT_TO = "rita.berenyi@dg3.com, Miguel.Sanmartin@dg3.com"
 MAIL_SGA_TO = "sga@cims.work"
 SGA_MAIL_SENDERS = "dg3.com, tdgcm.ph"
 # Printshop Audit (14 Oct 2026): who receives the pre-visit assessment and the filed audit. Miguel's list, verbatim
