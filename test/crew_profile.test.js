@@ -311,3 +311,29 @@ test("night watch 25 Nov: the page's contract card says 'Training visit' and off
   const why = src.slice(src.indexOf("function pfWhy("), src.indexOf("function pfWhy(") + 200);
   assert.match(why, /^function pfWhy\(x\)\{\n  if\(x\.visit\)return '';/);
 });
+
+// NIGHT WATCH 9 DEC 2026: AN EDIT BELONGS TO THE CONTRACT IT WAS TYPED FOR. Jonathan Alonzo's real rows (contract_edit in
+// rowid order, as `SELECT * FROM contract_edit WHERE sc=?` returns them): Rita typed his Pursuit teaching trip (on_key 16 Oct,
+// off 24 Oct, Kobe) and his Spectrum trip (on_key 3 Nov, off 11 Nov). TDG's file now dates the Spectrum trip (3 -> 11 Nov,
+// off in Hong Kong). The profile took the FIRST edit within 21 days of the sign-on, so the Spectrum trip read "Signs off at
+// Kobe, Japan" and "Rita: Oct 24, 2026 · differs" — the Pursuit trip's edit, 18 days away, ahead of its own (0 days).
+test("night watch 9 Dec: a trip reads its own edit, never another trip's typed within 21 days (Alonzo, Spectrum vs Pursuit)", () => {
+  const JON = "SC-0041465";
+  const edits = [
+    { sc: JON, seq: 1, ship: "Symphony", on_key: "2025-12-06", sign_on: "2025-12-06", sign_off: "2026-09-12", embark: "San Juan", disembark: "CHARLOTTE AMALIE, ST. THOMAS", on_conf: 0, off_conf: 0, eccr: 0, air: 0, hotel: 0, updated_at: "2026-09-12T10:00:00Z" },
+    { sc: JON, seq: 2, ship: null, on_key: "2026-10-16", sign_on: "2026-10-16", sign_off: "2026-10-24", embark: null, disembark: "KOBE, JAPAN", on_conf: 0, off_conf: 1, eccr: 0, air: 0, hotel: 0, updated_at: "2026-10-16T13:36:45.062Z" },
+    { sc: JON, seq: 3, ship: null, on_key: "2026-11-03", sign_on: "2026-11-03", sign_off: "2026-11-11", embark: null, disembark: null, on_conf: 0, off_conf: 1, eccr: 0, air: 0, hotel: 0, updated_at: "2026-11-07T12:21:48.835Z" },
+  ];
+  const p = buildCrewProfile({ today: "2026-12-09", crew: { agency_id: JON, status: "On Vacation" }, edits, legs: [
+    { ship: "Spectrum", sc: JON, ours: true, on: "2026-11-03", off: "2026-11-11", is_current: false, source: "registry", offSource: "tdg", visit: true, brand: "Royal" },
+  ] });
+  const k = p.contracts[0];
+  assert.equal(k.disembark, null, "Spectrum's own edit carries no port: never Pursuit's Kobe");
+  assert.deepEqual(k.dates.filter((d) => d.src === "rita").map((d) => [d.value, d.agrees]), [["2026-11-11", true]], "Rita's own Nov 11, agreeing with TDG's: never the Pursuit trip's Oct 24 'differs'");
+  // both trips on the page: each reads its own edit, whatever the order the rows come in
+  const both = buildCrewProfile({ today: "2026-12-09", crew: { agency_id: JON, status: "On Vacation" }, edits: edits.slice().reverse(), legs: [
+    { ship: "Pursuit", sc: JON, ours: true, on: "2026-10-16", off: "2026-10-24", is_current: false, source: "registry", offSource: "rita", visit: true, brand: "Azamara" },
+    { ship: "Spectrum", sc: JON, ours: true, on: "2026-11-03", off: "2026-11-11", is_current: false, source: "registry", offSource: "tdg", visit: true, brand: "Royal" },
+  ] });
+  assert.deepEqual(both.contracts.map((c) => [c.ship, c.disembark]), [["Spectrum", null], ["Pursuit", "KOBE, JAPAN"]]);
+});

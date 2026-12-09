@@ -167,7 +167,11 @@ export function buildCrewProfile(input) {
   const counter = A(I.counter), edits = A(I.edits);
   const instr = A(I.instr), links = A(I.links), sbmReq = A(I.sbmRequests), travel = A(I.travel);
   const legs = A(I.legs).filter((l) => l && l.sc === sc && l.ours !== false && iso(l.on)).sort((a, b) => (a.on < b.on ? -1 : a.on > b.on ? 1 : 0));
-  const editFor = (l) => edits.find((e) => e.on_key && near(e.on_key, l.on)) ||
+  // An edit belongs to ONE contract, the one its on_key is nearest to; a contract reads the nearest edit it owns (night watch,
+  // 9 Dec 2026: the first edit within 21 days gave Jonathan Alonzo's Spectrum trip his Pursuit trip's Kobe and Oct 24).
+  const gap = (a, b) => { const g = daysBetween(a, b); return g == null || Math.abs(g) > NEAR ? null : Math.abs(g); };
+  const nearestOf = (list, dayOf, d) => { let best = null, bg = null; for (const x of list) { const g = gap(dayOf(x), d); if (g != null && (bg == null || g < bg)) { best = x; bg = g; } } return best; };
+  const editFor = (l) => nearestOf(edits.filter((e) => e.on_key && nearestOf(legs, (x) => x.on, e.on_key) === l), (e) => e.on_key, l.on) ||
     edits.find((e) => !e.on_key && counter.some((k) => near(k.sign_on, l.on) && Number(k.seq) === Number(e.seq))) || null;
   const counterFor = (l) => counter.find((k) => near(k.sign_on, l.on) && key(k.ship) === key(l.ship)) || null;
   const travelFor = (l, off) => travel.filter((t) => {
