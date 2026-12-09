@@ -1539,7 +1539,11 @@ fallback for a crew the file does not carry. Measured 24 Sep: the derivation was
   is by `on_key` (= the leg's sign-on), `seq` only for an edit older than the column — `counter_legs.js`,
   `ship_leg_source.fetchRecordedSignoffs`, `counter_sync.editFor`. A seq join hands Rita's recorded sign-off to
   whatever contract a multi-block Counter renumbers onto that seq. The recorded sign-off also obeys "the newer
-  write wins": a Counter stamped after the edit reopens the leg; `act_off` always counts.
+  write wins": a Counter stamped after the edit reopens the leg; `act_off` always counts. The profile's window is
+  wider (21 days), so there an edit belongs to the contract its `on_key` is NEAREST to and a contract reads the nearest
+  edit it owns (`crew_profile.editFor`; night watch, 9 Dec 2026: Jonathan Alonzo's Spectrum trip, 3 Nov, read his
+  Pursuit trip's edit of 16 Oct — "Signs off at Kobe" and a "differs" Oct 24 — because it came first). Pinned by
+  `test/crew_profile.test.js`.
 - **One identity ladder for both TDG files** (`keymanimport.buildBridge/bridgeName`, reused by `contract_count`):
   cruise-line id, full name, first word, a unique surname only when the first names agree, swapped columns. Two
   roster crew on one key resolve nobody; two file rows resolving to one crew are a COLLISION — neither imported,
