@@ -5,7 +5,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { lastMondayOfMonth, reportYear, buildTravelMonthly, snapshotOf, postedMonths } from "../src/travel_monthly.js";
 import { travelMonthlyEmail, TEMPLATE_ID } from "../src/emails/hr.travel.monthly.v1.js";
-import { installTravelMonthly, recipientsOf, dueAt, localClock, META_SENT, snapshotKey, ACTION } from "../src/travel_monthly_send.js";
+import { installTravelMonthly, recipientsOf, dueAt, localClock, META_SENT, snapshotKey, ACTION, reminderDueAt, reminderRecipients, META_REMINDED, REMINDER_ACTION } from "../src/travel_monthly_send.js";
+import { travelReminderEmail } from "../src/emails/hr.travel.reminder.v1.js";
+import { billMonths } from "../src/travel_monthly.js";
 
 const rec = (year, month, kind, name, total, over = {}) => ({ year, month, kind, leg: kind === "crew" ? "on" : "shoreside", crew_name: name, ship: null, client: kind === "crew" ? "royal" : "shoreside",
   air: total, hotel: 0, medical: 0, visa: 0, food: 0, transport: 0, other: 0, total, ...over });
@@ -110,7 +112,7 @@ test("when it is due: from 08:00 Budapest on the last Monday to the end of that 
 
 function deps(over = {}) {
   const sent = [], logs = [], meta = new Map(over.meta || []);
-  return { sent, logs, meta, travel: async () => travel(), training: async () => TRAINING,
+  return { sent, logs, meta, travel: async () => (over.travel || travel()), training: async () => TRAINING, sga: async () => SGA,
     getMeta: async (env, k) => (meta.has(k) ? meta.get(k) : null), setMeta: async (env, k, v) => { meta.set(k, v); },
     send: async (env, m) => { sent.push(m); return over.fail ? { ok: false, error: "down" } : { ok: true }; },
     log: async (env, who, action, detail) => { logs.push({ who, action, detail }); }, now: () => new Date(over.now || "2026-12-28T07:00:00Z") };
@@ -164,4 +166,88 @@ test("the Worker wires it: the cron runs it, the routes sit behind the session, 
   const gate = w.indexOf("// ---- everything below requires a session ----"), route = w.indexOf('"/api/travel/monthly/send"');
   assert.ok(gate > 0 && route > gate);
   assert.match(toml, /^TRAVEL_REPORT_TO = "rita\.berenyi@dg3\.com, Miguel\.Sanmartin@dg3\.com"$/m);
+});
+
+// ---- 10 Dec 2026 (Miguel, on five improvements: "ok deploy"): TDG's bill beside the workbook, the reminder four days
+// before, what is left a month, the category up most on last year, the movements far above the usual, a test from the tab.
+const SGA = { lines: [1, 2, 3].map((m) => ({ year: 2026, month: m, air: 9000, hotel: 0, medical: 800, medical_repat: 200, visa: 0 })),
+  summary: [{ year: 2026, month: 4, air: 10000, hotel: 0, medical: 1000, medical_repat: 0, visa: 300 }, { year: 2026, month: 10, air: 14000, hotel: 500, medical: 0, visa: 0 }, { year: 2025, month: 1, air: 1 }] };
+
+test("TDG's bill beside the workbook: the months both hold, as the Travel tab reads the bill, nothing reconciled", () => {
+  const B = billMonths(SGA, 2026);
+  assert.deepEqual(B.months, [1, 2, 3, 4, 10]); assert.equal(B.sum(1, "medical"), 1000); assert.equal(B.sum(4, "visa"), 300); // lines, else the summary row; repatriation is medical
+  const m = buildTravelMonthly({ travel: travel(), sga: SGA, today: "2026-12-28" });
+  assert.deepEqual(m.bill.months, ["Jan", "Feb", "Mar", "Apr"]); assert.equal(m.bill.label, "Jan\u2013Apr");
+  const air = m.bill.rows.find((r) => r.key === "air"), med = m.bill.rows.find((r) => r.key === "medical"), hotel = m.bill.rows.find((r) => r.key === "hotel");
+  assert.equal(air.bill, 37000); assert.equal(air.workbook, 40000); assert.equal(air.gap, 3000); assert.equal(air.flag, true);   // the workbook has more
+  assert.equal(med.bill, 4000); assert.equal(med.workbook, 4000); assert.equal(med.flag, false);
+  assert.equal(hotel.flag, false);
+  assert.deepEqual(m.bill.ahead, [{ name: "Oct", bill: 14500, workbook: 1700 }]);          // billed, not posted: the bill's own figure
+  assert.deepEqual(m.bill.missing, ["May", "Jun", "Jul", "Aug", "Sep"]);                   // posted, no bill on file
+  const html = travelMonthlyEmail(m).html;
+  assert.match(html, /TDG\u2019s bill beside the workbook/); assert.match(html, />\+\$3,000</); assert.match(html, />agree</);
+  assert.match(html, /TDG billed \$14,500 of travel; the workbook has \$1,700 posted/);
+  assert.equal(buildTravelMonthly({ travel: travel(), today: "2026-12-28" }).bill, null);  // no bill read = no section, never zeros
+  assert.equal(/bill beside/.test(travelMonthlyEmail(buildTravelMonthly({ travel: travel(), today: "2026-12-28" })).html), false);
+});
+
+test("what decides: what is left a month, the category up most on last year, movements 2.5 times the usual", () => {
+  const m = buildTravelMonthly({ travel: travel(), today: "2026-12-28" });
+  assert.equal(m.leftPerMonth, Math.round(((180000 - 109000) / 3) * 100) / 100);
+  assert.equal(m.driver, null);                                         // nothing grew by $1,000 and 20%
+  assert.equal(m.outliers.usual, 5500); assert.equal(m.outliers.limit, 13750); assert.equal(m.outliers.count, 1);
+  assert.deepEqual(m.outliers.rows[0], { name: "Cruz, Ana", month: 8, ship: "Allure", total: 16000 });
+  const html = travelMonthlyEmail(m).html;
+  assert.match(html, /the 3 months still to post can average/); assert.match(html, /Movements well above the usual/);
+  const t = travel(); for (const r of t.records) if (r.year === 2025 && r.kind === "crew") { r.air = 2000; r.medical = 12000; }
+  for (let mo = 1; mo <= 9; mo++) t.records.push(rec(2026, mo, "crew", "Lim, Jo", 3000, { air: 0, visa: 3000 }));
+  t.records.filter((r) => r.year === 2025 && r.kind === "crew").forEach((r) => { r.visa = 100; });
+  const d = buildTravelMonthly({ travel: t, today: "2026-12-28" }).driver;
+  assert.equal(d.key, "air");                                           // air: 90,000 against 18,000 — the largest rise
+  const over = buildTravelMonthly({ travel: travel({ budgetMo: 5000 }), today: "2026-12-28" });
+  assert.ok(over.leftPerMonth < 0); assert.match(travelMonthlyEmail(over).html, /already <b[^>]*>\$49,000<\/b> past its \$60,000 budget/);
+});
+
+test("the reminder: the Thursday before the last Monday, only when a finished month is not posted, once a month", async () => {
+  assert.equal(reminderDueAt(new Date("2026-12-24T06:00:00Z")).due, false);   // Thursday 07:00 Budapest
+  assert.equal(reminderDueAt(new Date("2026-12-24T07:00:00Z")).due, true);
+  assert.equal(reminderDueAt(new Date("2026-12-27T20:00:00Z")).due, true);    // caught up until the Sunday
+  assert.equal(reminderDueAt(new Date("2026-12-28T07:00:00Z")).due, false);   // the Monday is the email's
+  assert.equal(reminderDueAt(new Date("2026-12-23T12:00:00Z")).due, false);
+  assert.deepEqual(reminderRecipients({ TRAVEL_REMINDER_TO: "rita.berenyi@dg3.com" }), ["rita.berenyi@dg3.com"]); assert.deepEqual(reminderRecipients({}), []);
+  const E2 = { ...ENV, TRAVEL_REMINDER_TO: "rita.berenyi@dg3.com" };
+  const d = deps(), tm = installTravelMonthly(d);
+  assert.equal((await tm.remind(E2, at("2026-12-23T07:00:00Z"))).skipped, "not_due");
+  const r = await tm.remind(E2, at("2026-12-24T07:00:00Z"));
+  assert.equal(r.sent, true); assert.deepEqual(r.missing, ["Oct", "Nov"]); assert.deepEqual(d.sent[0].to, ["rita.berenyi@dg3.com"]);
+  assert.equal(d.sent[0].templateId, "hr.travel.reminder.v1"); assert.equal(d.meta.get(META_REMINDED), "2026-12"); assert.equal(d.logs[0].action, REMINDER_ACTION);
+  assert.match(d.sent[0].subject, /^Travel workbook: Oct and Nov 2026 not posted, the monthly email goes 28 Dec 2026$/);
+  assert.match(d.sent[0].html, /The travel email goes on Monday\./); assert.match(d.sent[0].html, /sga@cims\.work/); assert.equal(/rgba\(|gradient/i.test(d.sent[0].html), false);
+  assert.equal((await tm.remind(E2, at("2026-12-25T07:00:00Z"))).skipped, "already_done"); assert.equal(d.sent.length, 1);
+  assert.equal((await tm.run(E2, at("2026-12-28T07:00:00Z"))).sent, true);    // the reminder never stands in for the email
+  // nothing missing: nobody is written to, the month is done
+  const full = travel({ closed: { 2026: 11, 2025: 12 }, workbookAsOf: {} }); for (const mo of [10, 11]) full.records.push(rec(2026, mo, "crew", "Reyes, Ben", 9000));
+  const d2 = deps({ travel: full }), tm2 = installTravelMonthly(d2);
+  assert.equal((await tm2.remind(E2, at("2026-12-24T07:00:00Z"))).skipped, "nothing_missing"); assert.equal(d2.sent.length, 0); assert.equal(await tm2.reminderPreview(E2), null);
+  // no recipient, a failed mail
+  assert.equal((await installTravelMonthly(deps()).remind(ENV, at("2026-12-24T07:00:00Z"))).error, "no_recipient");
+  const d3 = deps({ fail: true }); assert.equal((await installTravelMonthly(d3).remind(E2, at("2026-12-24T07:00:00Z"))).error, "not_sent"); assert.equal(d3.meta.has(META_REMINDED), false);
+  assert.match(travelReminderEmail(buildTravelMonthly({ travel: travel(), today: "2026-12-24" }), { sendDay: "2026-12-28" }).html, /Oct 2026/);
+});
+
+test("the Worker wires the reminder and the Travel tab offers a preview and a test copy", async () => {
+  const { readFileSync } = await import("node:fs");
+  const w = readFileSync(new URL("../src/worker.js", import.meta.url), "utf8"), toml = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
+  assert.match(w, /ctx\.waitUntil\(_travelMonthly\.remind\(env, event\)\.catch\(/);
+  assert.match(w, /sga: async \(env\) => \(await apiSga\(env\)\)\.json\(\)/);
+  assert.match(w, /onclick="tvMailTest\(\)"/); assert.match(w, /function tvMailTest\(\)\{/); assert.match(w, /JSON\.stringify\(\{send:true,test:true\}\)/);
+  assert.match(toml, /^TRAVEL_REMINDER_TO = "rita\.berenyi@dg3\.com"$/m);
+});
+
+test("the training centre: last year on file as a total only reads a dash per line, never $0", () => {
+  const tr = [{ year: 2026, month: 1, rental: 800, utilities: 100, hotel: 0, air: 0, other: 0, bank_charge: 0, total: 900 }, { year: 2025, month: 1, rental: 0, utilities: 0, hotel: 0, air: 0, other: 0, bank_charge: 0, total: 2072.44 }];
+  const html = travelMonthlyEmail(buildTravelMonthly({ travel: travel(), training: tr, today: "2026-12-28" })).html;
+  const row = html.slice(html.indexOf(">Rental<"), html.indexOf(">Utilities<"));
+  assert.match(row, /\$800/); assert.match(row, /\u2014/); assert.equal(/\$0</.test(row), false);
+  assert.match(html, /\$2,072/); // the total is said
 });

@@ -128,6 +128,7 @@ const _welcome = installWelcome({ ensure: ensureWelcome, boardLegs: (env) => boa
 const _metaReady = memoEnsure(async (env) => { await env.DB.prepare("CREATE TABLE IF NOT EXISTS data_meta (k TEXT PRIMARY KEY, v TEXT)").run(); });
 const _travelMonthly = installTravelMonthly({
   travel: async (env) => (await apiTravel(env, new URL("https://cims.work/api/travel"))).json(),
+  sga: async (env) => (await apiSga(env)).json(),
   training: async (env) => { await ensureSga(env); return (await env.DB.prepare("SELECT year, month, rental, utilities, hotel, air, other, bank_charge, total FROM training_cost").all()).results || []; },
   getMeta: async (env, k) => { await _metaReady(env); const r = await env.DB.prepare("SELECT v FROM data_meta WHERE k=?").bind(k).first(); return r ? r.v : null; },
   setMeta: async (env, k, v) => { await _metaReady(env); await env.DB.prepare("INSERT INTO data_meta (k,v) VALUES (?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v").bind(k, v).run(); },
@@ -394,6 +395,7 @@ export default {
         if (p === "/api/travel/import" && request.method === "POST") return apiTravelImport(request, env, session);
         if (p === "/api/travel/ack" && request.method === "POST") return apiTravelAck(request, env, session);
         if (p === "/api/travel/monthly/preview") { const m = await _travelMonthly.preview(env); return new Response(m.html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } }); }
+        if (p === "/api/travel/monthly/reminder/preview") { const m = await _travelMonthly.reminderPreview(env); return new Response(m ? m.html : "<p style=\"font:15px Helvetica,Arial,sans-serif;padding:24px\">Nothing is missing from the travel workbook today, so no reminder would go.</p>", { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } }); }
         if (p === "/api/travel/monthly/send" && request.method === "POST") return json(await _travelMonthly.sendNow(env, session, await request.json().catch(() => ({}))));
         if (p === "/api/sga")        return apiSga(env);
         if (p === "/api/sga/import" && request.method === "POST") return apiSgaImport(request, env, session);
@@ -530,6 +532,7 @@ if (ctx && ctx.waitUntil) ctx.waitUntil(ensureRegistrySnapshot(env).then(() => m
     if (ctx && ctx.waitUntil) ctx.waitUntil(_survey.run(env, event).catch(function (e) { console.error("crew_survey", (e && e.stack) || e); }));
     // The monthly travel dashboard email, the last Monday of the month at 08:00 Budapest (src/travel_monthly_send.js).
     if (ctx && ctx.waitUntil) ctx.waitUntil(_travelMonthly.run(env, event).catch(function (e) { console.error("travel_monthly", (e && e.stack) || e); }));
+    if (ctx && ctx.waitUntil) ctx.waitUntil(_travelMonthly.remind(env, event).catch(function (e) { console.error("travel_reminder", (e && e.stack) || e); }));
     // SBM review sweep (T-7 invite / T-4 reminder). Guarded so a sweep failure can never break the existing cron.
     if (ctx && ctx.waitUntil) ctx.waitUntil(_sbm.sbmDailySweep(env).catch(function (e) { console.error("sbm_sweep", (e && e.stack) || e); }));
     // Printshop Audit sweep: 12-hour reminder, 24-hour overdue note to the auditor, reads that did not finish (audit_request.js).
@@ -4865,7 +4868,7 @@ input,select{font-family:inherit;font-size:13.5px;padding:9px 12px;border:1px so
 .crrail>*{margin-top:22px}.crrail>*:first-child{margin-top:0}
 .crrail>div:not(:first-child):not(.crtotal):not(:empty){border-top:1px solid var(--line);padding-top:20px}
 .crrail>div:empty{display:none}
-.crrail>.btn{margin-top:22px}.crrail>.crtotal{margin-top:12px}
+.crrail>.btn{margin-top:22px}.crrail>.crtotal{margin-top:12px}.tvmail{margin-top:22px;padding-top:16px;border-top:1px solid var(--line)}.tvmail .btn{margin-top:8px;width:100%}.tvmailsub{font-size:12px;color:var(--mut);line-height:1.4;margin-top:4px}
 .crlbl.crsep{display:block;border-top:1px solid var(--line);margin:18px 0 0;padding:20px 8px 6px !important}
 .crmain{flex:999 1 560px;min-width:0;display:flex;flex-direction:column;gap:12px}
 .crlbl{font-family:'Outfit';font-weight:600;font-size:12px;color:var(--navy);text-transform:uppercase;letter-spacing:.06em}
@@ -6944,10 +6947,24 @@ async function renderTravel(){
     +'<div id=tvfacets class=tvfacets></div>'
     +'<button class="btn ghost" onclick="clearTravelFilters()">Clear filters</button>'
     +'<div id=tvtotal class=crtotal></div>'
+    +'<div class=tvmail><div class=crlbl>Monthly email</div><div class=tvmailsub>Last Monday of the month, to Rita and Miguel.</div>'
+    +'<button class="btn ghost" onclick="window.open(&quot;/api/travel/monthly/preview&quot;,&quot;_blank&quot;)">Preview</button>'
+    +'<button class="btn ghost" id=tvmailbtn onclick="tvMailTest()">Email me a test</button>'
+    +'<div id=tvmailmsg class=tvmailsub></div></div>'
     +'</aside>'
     +'<section class=tvmain id=trbody></section>'
     +'</div>';
   paintTravel();
+}
+// The monthly travel email (src/travel_monthly_send.js): one [TEST] copy to the person signed in. It stamps nothing, so the
+// real send on the last Monday still goes. One request per click; the button says what happened.
+function tvMailTest(){
+  var b=document.getElementById('tvmailbtn'),o=document.getElementById('tvmailmsg');if(!b||b.disabled)return;
+  b.disabled=true;if(o)o.textContent='Sending…';
+  fetch('/api/travel/monthly/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({send:true,test:true})})
+    .then(function(r){return r.json().catch(function(){return {ok:false,error:'HTTP '+r.status};});})
+    .then(function(d){if(o)o.textContent=d&&d.sent?'Sent to '+(d.recipients||[]).join(', ')+'.':'Not sent: '+((d&&(d.detail||d.error))||'no answer')+'.';},function(e){if(o)o.textContent='Not sent: '+((e&&e.message)||'no connection')+'.';})
+    .then(function(){b.disabled=false;});
 }
 function clearTravelFilters(){TF={q:'',year:'',month:'',cat:'',kind:'crew',client:'',withTr:false};TSEL=null;var q=document.getElementById('tq');if(q)q.value='';paintTravel();}
 // The years the tab can show: the workbook's (TRV.years) and the bill's (lines, summary, training) together — the Training

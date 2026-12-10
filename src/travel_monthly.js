@@ -30,6 +30,14 @@ export function postedMonths(actuals, loaded) {
   return n;
 }
 
+// The Travel tab's own thresholds (worker.js tvDecisions), so the email and the page flag the same things.
+export const BILL_CATS = [["air", "Air"], ["hotel", "Hotel"], ["medical", "Medical"], ["visa", "Visa"]];
+export const GAP_MIN = 150;        // a bill-vs-workbook gap under this is rounding or a fee (TV_GAP_MIN)
+export const GROW_MIN = 1000;      // the category up most on last year: at least this much…
+export const GROW_SHARE = 0.2;     // …and at least this share
+export const OUTLIER_X = 2.5;      // a single movement this many times the usual one
+export const OUTLIER_TOP = 5;
+
 const r2 = (n) => Math.round((+n || 0) * 100) / 100;
 const iso = (d) => d.toISOString().slice(0, 10);
 
@@ -52,9 +60,23 @@ const sum = (rows, f) => r2(rows.reduce((a, r) => a + (+f(r) || 0), 0));
 const byMonthOf = (rows) => { const out = Array(12).fill(0); for (const r of rows) if (r.month >= 1 && r.month <= 12) out[r.month - 1] += +r.total || 0; return out.map(r2); };
 const countByMonth = (rows) => { const out = Array(12).fill(0); for (const r of rows) if (r.month >= 1 && r.month <= 12) out[r.month - 1] += 1; return out; };
 
+// TDG's bill per month, as the Travel tab reads it (sgaBillOf): a month's LINES when the bill's lines are on file, else its
+// SUMMARY row; medical includes the repatriation column. sga = /api/sga's object ({ lines, summary }).
+export function billMonths(sga, year) {
+  const L = ((sga && sga.lines) || []).filter((l) => +l.year === year), SM = ((sga && sga.summary) || []).filter((r) => +r.year === year);
+  const lineMonths = new Set(L.map((l) => +l.month));
+  const months = [...new Set([...lineMonths, ...SM.map((r) => +r.month)])].filter((m) => m >= 1 && m <= 12).sort((a, b) => a - b);
+  const val = (row, k) => (+row[k] || 0) + (k === "medical" ? (+row.medical_repat || 0) : 0);
+  const sumOf = (m, k) => {
+    if (lineMonths.has(m)) return L.filter((l) => +l.month === m).reduce((a, l) => a + val(l, k), 0);
+    const r = SM.find((x) => +x.month === m); return r ? val(r, k) : 0;
+  };
+  return { months, sum: sumOf };
+}
+
 // travel = /api/travel's object ({ records, closed, workbookAsOf, budgetMo, today }); training = training_cost rows;
-// today = the run's ISO date (defaults to travel.today).
-export function buildTravelMonthly({ travel, training = [], today }) {
+// sga = /api/sga's object (TDG's bill; optional); today = the run's ISO date (defaults to travel.today).
+export function buildTravelMonthly({ travel, training = [], sga = null, today }) {
   const day = String(today || (travel && travel.today) || "").slice(0, 10);
   const year = reportYear(day), prev = year - 1;
   const budgetMo = (travel && travel.budgetMo) || TRAVEL_BUDGET_MO;
@@ -106,6 +128,35 @@ export function buildTravelMonthly({ travel, training = [], today }) {
   const trP = trOf(prev).filter((t) => +t.month <= trMonths);
   const trLine = (rows) => ({ rental: sum(rows, (t) => t.rental), utilities: sum(rows, (t) => t.utilities), hotel: sum(rows, (t) => t.hotel), air: sum(rows, (t) => t.air), other: sum(rows, (t) => (+t.other || 0) + (+t.bank_charge || 0)), total: sum(rows, (t) => t.total) });
 
+  // ---- what decides: what is left a month, the category up most on last year, the movements far above the usual
+  const leftPerMonth = covered > 0 && covered < 12 ? r2((budgetMo * 12 - ytd) / (12 - covered)) : null;
+  let driver = null;
+  for (const c of cats) { const d = c.amount - c.prev; if (c.prev > 0 && d >= GROW_MIN && d / c.prev >= GROW_SHARE && (!driver || d > driver.more)) driver = { key: c.key, label: c.label, amount: c.amount, prev: c.prev, more: r2(d), pct: d / c.prev }; }
+  const paid = cy.filter((r) => (+r.total || 0) > 0), usual = median(paid.map((r) => +r.total));
+  const far = usual > 0 ? paid.filter((r) => +r.total > OUTLIER_X * usual).sort((a, b) => b.total - a.total) : [];
+  const outliers = { usual: r2(usual), limit: r2(usual * OUTLIER_X), count: far.length,
+    rows: far.slice(0, OUTLIER_TOP).map((r) => ({ name: r.crew_display || r.crew_name, month: r.month, ship: r.ship || null, total: r2(r.total) })) };
+
+  // ---- TDG's bill beside the workbook (the audited number beside the operational one; nothing is reconciled, S6)
+  let bill = null;
+  if (sga) {
+    const B = billMonths(sga, year), onBill = B.months.filter((m) => m <= ended);
+    const wb = (m, k) => crewY.filter((r) => r.month === m).reduce((a, r) => a + (+r[k] || 0), 0);
+    const both = onBill.filter((m) => m <= covered);                 // billed AND posted: the comparison
+    const rows = BILL_CATS.map(([k, label]) => {
+      const b = r2(both.reduce((a, m) => a + B.sum(m, k), 0)), w = r2(both.reduce((a, m) => a + wb(m, k), 0));
+      return { key: k, label, bill: b, workbook: w, gap: r2(w - b), flag: Math.abs(w - b) >= GAP_MIN };
+    });
+    const four = (m, f) => r2(BILL_CATS.reduce((a, [k]) => a + f(m, k), 0));
+    bill = { months: both.map((m) => MONTH_NAMES[m - 1]), rows,
+      label: both.length ? (both.length === 1 ? MONTH_NAMES[both[0] - 1] : MONTH_NAMES[both[0] - 1] + "\u2013" + MONTH_NAMES[both[both.length - 1] - 1]) : "",
+      contiguous: both.length > 0 && both[both.length - 1] - both[0] + 1 === both.length,
+      // a month TDG billed that the workbook has not posted: the bill's own travel figure, as evidence
+      ahead: onBill.filter((m) => m > covered).map((m) => ({ name: MONTH_NAMES[m - 1], bill: four(m, B.sum), workbook: four(m, wb) })),
+      // a posted month with no bill on file yet
+      missing: cov.filter((x) => !onBill.includes(x.month) && x.actual > 0).map((x) => x.name) };
+  }
+
   const under = r2(ytdBudget - ytd);
   return {
     today: day, year, prev, budgetMo, budgetYear: r2(budgetMo * 12), ended, covered, workbookAsOf: asOf,
@@ -114,7 +165,7 @@ export function buildTravelMonthly({ travel, training = [], today }) {
     crew: { months, ytd, ytdBudget, under, pct: ytdBudget ? under / ytdBudget : 0, ytdPrev, moves, movesPrev,
       perMove: moves ? r2(ytd / moves) : null, perMovePrev: movesPrev ? r2(ytdPrev / movesPrev) : null,
       overMonths, forecast, fullPrev: r2(mP.reduce((a, b) => a + b, 0)) },
-    cats, lines, unplaced, ships,
+    cats, lines, unplaced, ships, leftPerMonth, driver, outliers, bill,
     shoreside: { total: shoreTotal, prev: sum(sp, (r) => r.total), prevFull: sum(shoreP, (r) => r.total), people },
     training: { months: trMonths, monthsLabel: trMonths ? (trMonths === 1 ? "Jan" : "Jan–" + MONTH_NAMES[trMonths - 1]) : "", now: trLine(trY), prev: trLine(trP) },
   };
