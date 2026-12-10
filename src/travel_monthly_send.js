@@ -11,12 +11,26 @@
 //     against this one whatever happens to the workbook.
 import { buildTravelMonthly, snapshotOf, lastMondayOfMonth } from "./travel_monthly.js";
 import { travelMonthlyEmail, TEMPLATE_ID } from "./emails/hr.travel.monthly.v1.js";
+import { travelReminderEmail, TEMPLATE_ID as REMINDER_TEMPLATE } from "./emails/hr.travel.reminder.v1.js";
 
 export const TRAVEL_TZ = "Europe/Budapest";
 export const TRAVEL_HOUR = 8;
 export const META_SENT = "travel_monthly_last_sent";
 export const snapshotKey = (month) => "travel_monthly:" + month;
 export const ACTION = "travel_monthly_email";
+// THE REMINDER (Miguel, 10 Dec 2026, "ok deploy"): the email is only as current as the last workbook loaded, so four days
+// before it (the Thursday before the last Monday, 08:00 Budapest; caught up until the Sunday) TRAVEL_REMINDER_TO is told
+// which finished months are not posted. Nothing missing = nothing sent. Once a month, like the email.
+export const REMINDER_DAYS_BEFORE = 4;
+export const META_REMINDED = "travel_reminder_last_sent";
+export const REMINDER_ACTION = "travel_reminder_email";
+const dayPlus = (isoDay, n) => { const d = new Date(isoDay + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+export function reminderRecipients(env) { return recipientsOf({ TRAVEL_REPORT_TO: (env && env.TRAVEL_REMINDER_TO) || "" }); }
+// Is the reminder due at `now`? From 08:00 on the Thursday before the last Monday until that Monday begins.
+export function reminderDueAt(now) {
+  const { day, hour } = localClock(now), monday = lastMondayOfMonth(day), from = dayPlus(monday, -REMINDER_DAYS_BEFORE);
+  return { due: day < monday && (day > from || (day === from && hour >= TRAVEL_HOUR)), day, month: day.slice(0, 7), monday, from };
+}
 
 export function recipientsOf(env) {
   const seen = new Set();
@@ -37,12 +51,12 @@ export function dueAt(now) {
   return { due: day > monday || (day === monday && hour >= TRAVEL_HOUR), day, month: day.slice(0, 7), monday };
 }
 
-// deps: { travel(env) -> /api/travel's object, training(env) -> rows, getMeta(env, k) -> string|null, setMeta(env, k, v),
+// deps: { travel(env) -> /api/travel's object, training(env) -> rows, sga(env) -> /api/sga's object (optional), getMeta(env, k) -> string|null, setMeta(env, k, v),
 //         send(env, envelope) -> { ok }, log(env, email, action, detail), now() -> Date }
 export function installTravelMonthly(deps) {
   async function compose(env, day, test) {
-    const [travel, training] = await Promise.all([deps.travel(env), deps.training(env)]);
-    const model = buildTravelMonthly({ travel, training, today: day });
+    const [travel, training, sga] = await Promise.all([deps.travel(env), deps.training(env), deps.sga ? deps.sga(env).catch(() => null) : null]);
+    const model = buildTravelMonthly({ travel, training, sga, today: day });
     return { model, mail: travelMonthlyEmail(model, { test: !!test }) };
   }
   // The cron's entry: sends at most once a month, and only when due.
@@ -63,6 +77,32 @@ export function installTravelMonthly(deps) {
     await deps.setMeta(env, snapshotKey(when.month), JSON.stringify(snapshotOf(model)));
     await deps.log(env, null, ACTION, JSON.stringify({ month: when.month, to, subject: mail.subject, covered: model.covered }));
     return { ok: true, sent: true, to, subject: mail.subject, ...when };
+  }
+  // The reminder's own run, from the same hourly cron. A month with nothing missing is stamped and nobody is written to.
+  async function remind(env, event) {
+    const now = event && event.scheduledTime ? new Date(event.scheduledTime) : deps.now();
+    const when = reminderDueAt(now);
+    if (!when.due) return { ok: true, skipped: "not_due", ...when };
+    if ((await deps.getMeta(env, META_REMINDED)) === when.month) return { ok: true, skipped: "already_done", ...when };
+    const to = reminderRecipients(env);
+    if (!to.length) return { ok: false, error: "no_recipient", ...when };
+    const { model } = await compose(env, when.day, false);
+    const missing = model.thin.concat(model.notLoaded);
+    if (!missing.length) { await deps.setMeta(env, META_REMINDED, when.month); return { ok: true, skipped: "nothing_missing", ...when }; }
+    const mail = travelReminderEmail(model, { sendDay: when.monday });
+    const res = await deps.send(env, { templateId: REMINDER_TEMPLATE, idempotencyKey: REMINDER_TEMPLATE + ":" + when.month, to, subject: mail.subject, html: mail.html, text: mail.text, critical: true });
+    if (!res || !res.ok) {
+      await deps.log(env, null, REMINDER_ACTION + "_failed", JSON.stringify({ month: when.month, error: String((res && res.error) || "mailer").slice(0, 200) }));
+      return { ok: false, error: "not_sent", ...when };
+    }
+    await deps.setMeta(env, META_REMINDED, when.month);
+    await deps.log(env, null, REMINDER_ACTION, JSON.stringify({ month: when.month, to, missing }));
+    return { ok: true, sent: true, to, missing, subject: mail.subject, ...when };
+  }
+  // What the reminder would say today (signed in, sends nothing): null when nothing is missing.
+  async function reminderPreview(env) {
+    const day = localClock(deps.now()).day, { model } = await compose(env, day, false);
+    return model.thin.concat(model.notLoaded).length ? travelReminderEmail(model, { sendDay: lastMondayOfMonth(day) }) : null;
   }
   // The page a signed-in user opens to see this month's email with today's data. Sends nothing, writes nothing.
   async function preview(env) {
@@ -86,5 +126,5 @@ export function installTravelMonthly(deps) {
     await deps.log(env, me, ACTION + (test ? "_test" : ""), JSON.stringify({ month: when.month, to, subject: mail.subject, by: me || null }));
     return { ok: true, sent: true, ...out };
   }
-  return { run, preview, sendNow };
+  return { run, remind, preview, reminderPreview, sendNow };
 }

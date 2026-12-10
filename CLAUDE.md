@@ -1041,6 +1041,21 @@ Worker reads SharePoint itself (Microsoft Graph; the app registration and secret
   `POST /api/travel/monthly/send` is a dry run unless `send`, `{send, test}` mails ONE copy to the person asking and stamps
   nothing, a real send stamps the month so the cron does not repeat it. This repository is public: no render with real
   names or spend is committed.
+- **THE MONTHLY TRAVEL EMAIL, SECOND CUT** (Miguel, 10 Dec 2026, on five improvements put to him: "ok deploy"; pinned by
+  `test/travel_monthly.test.js`). (1) **TDG's bill beside the workbook** (`billMonths` = the page's `sgaBillOf`: a month's
+  lines, else its summary row, repatriation inside medical; `deps.sga` = `apiSga`'s object): air, hotel, medical and visa over
+  the months BOTH hold, workbook minus bill, "agree" under `GAP_MIN` = $150 (the tab's `TV_GAP_MIN`); a month billed and not
+  posted prints the bill's own travel figure; a posted month with no bill is named. No bill read = no section, never zeros.
+  Nothing reconciled (§6). (2) **The reminder** (`hr.travel.reminder.v1`, `remind` in the same hourly cron): the Thursday
+  before the last Monday (`REMINDER_DAYS_BEFORE` = 4) at 08:00 Budapest, caught up until the Sunday, to `TRAVEL_REMINDER_TO`
+  (Rita; unset = none), ONLY when a finished month is thin or not loaded — nothing missing stamps the month
+  (`travel_reminder_last_sent`) and writes to nobody. (3) **The Travel rail's "Monthly email"**: Preview
+  (`/api/travel/monthly/preview`) and "Email me a test" (`tvMailTest` → `{send:true,test:true}`: one [TEST] copy to the
+  person signed in, nothing stamped); `GET /api/travel/monthly/reminder/preview` shows today's reminder. (4) **What decides,
+  under the headline**: what the months still to post can average to land on budget (`leftPerMonth`), the category up most on
+  last year's same months (`GROW_MIN` $1,000 and `GROW_SHARE` 20%, the tab's rule), and the single movements above
+  `OUTLIER_X` = 2.5 times the usual one (the median; the five largest). Last year's training statement on file as a total only
+  reads a dash per line, never $0. Not built: a budget for shoreside or training (Miguel's figure to give).
 - Not money (§1). The Travel tab is a reference read (§10b), never an invoice source.
 
 ## 10i. THE SIGN-OFF INSTRUCTIONS EMAIL, 14 DAYS OUT — Miguel + Rita, 16 Oct 2026
