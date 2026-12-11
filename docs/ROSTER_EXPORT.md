@@ -66,6 +66,14 @@ reference):
    Why: on 8 Oct 2026 the in-force assignments were rebuilt and seventeen
    printers TDG had aboard left this endpoint with no ship — cims-timecard
    counted 30 ships owing a card against 47.
+   Since 11 Dec 2026 an On-board row with **no** EMBARKEDDATE also speaks, in
+   one narrow case: when the only leg (1)/(2) know has already **closed on a
+   different hull**, the file names the hull and the stale leg's dates are
+   cleared — the crew leaves undated, lands in cims-timecard's
+   `onboard_undated` check, and owes nothing until Rita records the placement
+   (Padilla SC-0038802: On board Xcel per TDG, exported as Ascent off 2 Nov,
+   invisible to every check). A blank crew stays unplaced, an open leg stays
+   untouched, and the same hull means TDG lag, not a move.
 
 - `crew_override` always wins for identity fields — but only when `retired = 0`.
 - `crew.redacted = 0` respects the `redact_crew()` seam.

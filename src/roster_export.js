@@ -214,10 +214,31 @@ export function vesselIndex(vessels) {
 export function placeFromRegistry(out, tdg, vidx, today) {
   if (!out || !tdg || !vidx) return null;
   const embark = /^\d{4}-\d{2}-\d{2}/.test(String(tdg.embarked_at || '')) ? String(tdg.embarked_at).slice(0, 10) : null;
-  if (!embark || embark > today) return null;
   const name = canonShipWith(tdg.vessel, vidx.keys);
   const hull = name ? vidx.byKey[normShip(name)] : null;
   if (!hull) return null;
+  if (!embark || embark > today) {
+    // AN UNDATED ON-BOARD ROW STILL NAMES THE HULL WHEN THE CONSOLE'S OWN DATES HAVE RUN OUT —
+    // 11 Dec 2026, Padilla SC-0038802. TDG had him On board CELEBRITY XCEL with no EMBARKEDDATE
+    // while the only leg this export knew had ENDED (Ascent, off 2 Nov) — so he left here dressed
+    // in a closed leg on the wrong hull: dated-looking, inactive, invisible to cims-timecard's
+    // onboard_undated invariant (which the equally undated Macay/Adventure row DID trip), out of
+    // the compliance denominator, with Xcel silently missing from the fleet count. Two crew in
+    // the same file in the same state, one caught and one not, because one once had a leg.
+    // So: On board + no embark + the only dating is a leg that already CLOSED on a DIFFERENT
+    // hull → the file names the hull, and the stale leg's dates are cleared (they describe the
+    // leg that ended, not this placement). The missing embark date stays missing — Rita records
+    // the placement upstream, never a guess here — so the crew lands in onboard_undated, owes
+    // nothing yet, and joins no reminder ladder. A blank crew stays unplaced (the 11 Oct rule:
+    // no date, no placement); a still-open leg keeps today's answer; a closed leg on the SAME
+    // hull is Lanuza — TDG's stale On-board word about the leg they left — and stays silent.
+    // A future embark still places nobody.
+    if (embark || tdg.status !== 'On board') return null;
+    const off = out.sign_off ? String(out.sign_off).slice(0, 10) : null;
+    if (!off || off >= today) return null;
+    if (out.ship && normShip(out.ship) === normShip(hull.name)) return null;
+    return { ship: hull.name, brand: hull.brand || null, sign_on: null, sign_off: null };
+  }
   const off = /^\d{4}-\d{2}-\d{2}/.test(String(tdg.debarked_at || '')) ? String(tdg.debarked_at).slice(0, 10) : null;
   const current = out.sign_on ? String(out.sign_on).slice(0, 10) : null;
 
