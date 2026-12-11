@@ -110,7 +110,12 @@ export function buildTravelMonthly({ travel, training = [], sga = null, today })
   const lineOf = (r) => (LINE_LABELS[String(r.client || "").toLowerCase()] ? String(r.client).toLowerCase() : "none");
   const lines = Object.keys(LINE_LABELS).map((k) => ({ key: k, label: LINE_LABELS[k], amount: sum(cy.filter((r) => lineOf(r) === k), (r) => r.total), prev: sum(cp.filter((r) => lineOf(r) === k), (r) => r.total) }))
     .filter((l) => l.amount || l.prev);
+  // Last year's rows carry a cruise line only where TDG's bill placed them (the 2025 workbook has no ship, and the bill on
+  // file starts in July 2025), so last year's column is short by what the bill never placed. Night watch, 11 Dec 2026: on the
+  // first send (28 Dec) $67,548 of Jan–May 2025 (52% of last year's Jan–Oct) had no line, and every line read as up on 2025
+  // while crew travel was down. The unplaced money is counted on both sides, so each column adds up to its crew total.
   const unplaced = sum(cy.filter((r) => lineOf(r) === "none"), (r) => r.total);
+  const unplacedPrev = sum(cp.filter((r) => lineOf(r) === "none"), (r) => r.total);
   const shipMap = new Map();
   for (const r of cy) if (r.ship) shipMap.set(r.ship, (shipMap.get(r.ship) || 0) + (+r.total || 0));
   const ships = [...shipMap].map(([ship, amount]) => ({ ship, amount: r2(amount) })).sort((a, b) => b.amount - a.amount).slice(0, 6);
@@ -165,7 +170,7 @@ export function buildTravelMonthly({ travel, training = [], sga = null, today })
     crew: { months, ytd, ytdBudget, under, pct: ytdBudget ? under / ytdBudget : 0, ytdPrev, moves, movesPrev,
       perMove: moves ? r2(ytd / moves) : null, perMovePrev: movesPrev ? r2(ytdPrev / movesPrev) : null,
       overMonths, forecast, fullPrev: r2(mP.reduce((a, b) => a + b, 0)) },
-    cats, lines, unplaced, ships, leftPerMonth, driver, outliers, bill,
+    cats, lines, unplaced, unplacedPrev, ships, leftPerMonth, driver, outliers, bill,
     shoreside: { total: shoreTotal, prev: sum(sp, (r) => r.total), prevFull: sum(shoreP, (r) => r.total), people },
     training: { months: trMonths, monthsLabel: trMonths ? (trMonths === 1 ? "Jan" : "Jan–" + MONTH_NAMES[trMonths - 1]) : "", now: trLine(trY), prev: trLine(trP) },
   };
