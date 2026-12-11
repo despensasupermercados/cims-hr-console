@@ -125,8 +125,12 @@ export function travelMonthlyEmail(model, { test = false } = {}) {
 
   // ---- where the crew money goes
   const catRows = m.cats.map((x) => [x.label, usd(x.amount), c.ytd ? Math.round((x.amount / c.ytd) * 100) + "%" : "—", usd(x.prev)]).concat([["Crew travel", usd(c.ytd), "100%", usd(c.ytdPrev)]]);
-  const linePrev = m.lines.some((x) => x.prev); // last year's rows carry a cruise line only where the bill placed them
-  const lineRows = m.lines.map((x) => [x.label, usd(x.amount)].concat(linePrev ? [usd(x.prev)] : [])).concat(m.unplaced ? [["Not placed on a cruise line", usd(m.unplaced)].concat(linePrev ? [""] : [])] : []);
+  // last year's rows carry a cruise line only where the bill placed them: the rest is its own row on both sides, so each
+  // column adds up to the crew total and no line reads as up on a year whose money was simply not placed (night watch, 11 Dec 2026)
+  const linePrev = m.lines.some((x) => x.prev);
+  const unPrev = +m.unplacedPrev || 0;
+  const lineRows = m.lines.map((x) => [x.label, usd(x.amount)].concat(linePrev ? [usd(x.prev)] : []))
+    .concat(m.unplaced || (linePrev && unPrev) ? [["Not placed on a cruise line", usd(m.unplaced)].concat(linePrev ? [usd(unPrev)] : [])] : []);
   const all = c.ytd + m.shoreside.total + (t.months ? t.now.total : 0);
   const allRows = [["Crew travel, " + cov, usd(c.ytd), usd(c.ytdBudget)], ["Shoreside team, " + cov, usd(m.shoreside.total), "none"]]
     .concat(t.months ? [["Training centre, " + t.monthsLabel, usd(t.now.total), "none"]] : []).concat([["All travel", usd(all), ""]]);
