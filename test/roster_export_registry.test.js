@@ -72,6 +72,42 @@ test('the file places nobody it has neither On board nor debarked, nor on a futu
   assert.equal(placeFromRegistry(blank, { status: 'On board', vessel: 'MV AZAMARA JOURNEY', embarked_at: '2026-10-12' }, VIDX, TODAY), null);
 });
 
+/* AN UNDATED ON-BOARD ROW STILL NAMES THE HULL WHEN THE CONSOLE'S DATES HAVE RUN OUT —
+ * 11 Dec 2026, Padilla SC-0038802. TDG: On board CELEBRITY XCEL, no EMBARKEDDATE. The export's
+ * only leg had ended (Ascent, off 2 Nov), so he left dressed in a closed leg on the wrong hull —
+ * dated-looking, invisible to cims-timecard's onboard_undated invariant, out of the compliance
+ * denominator, Xcel missing from the fleet count. The rule: On board + no embark + a leg that
+ * already CLOSED on a DIFFERENT hull → the file names the hull, the stale leg's dates are
+ * cleared, the missing embark stays missing (Rita records it; never guessed). Everything the
+ * 11 Oct pins above say about blank crew and future embarks still holds. */
+test('an undated On-board row names the hull when the only leg has closed on a different hull (Padilla)', () => {
+  const stale = { ship: 'Navigator', brand: 'Royal Caribbean', sign_on: '2026-03-06', sign_off: '2026-09-02' };
+  const p = placeFromRegistry(stale, { status: 'On board', vessel: 'MV CELEBRITY APEX', embarked_at: null, debarked_at: null }, VIDX, TODAY);
+  assert.deepEqual(p, { ship: 'Apex', brand: 'Celebrity', sign_on: null, sign_off: null });
+});
+
+test('an undated On-board row on the SAME hull as the closed leg is TDG lag (Lanuza) — silent', () => {
+  const left = { ship: 'Apex', brand: 'Celebrity', sign_on: '2026-03-06', sign_off: '2026-09-02' };
+  assert.equal(placeFromRegistry(left, { status: 'On board', vessel: 'MV CELEBRITY APEX', embarked_at: null, debarked_at: null }, VIDX, TODAY), null);
+});
+
+test('an undated On-board row never disturbs a leg that is still open or not yet over', () => {
+  const open = { ship: 'Navigator', brand: 'Royal Caribbean', sign_on: '2026-03-06', sign_off: null };
+  assert.equal(placeFromRegistry(open, { status: 'On board', vessel: 'MV CELEBRITY APEX', embarked_at: null }, VIDX, TODAY), null);
+  const future = { ship: 'Navigator', brand: 'Royal Caribbean', sign_on: '2026-03-06', sign_off: '2026-12-31' };
+  assert.equal(placeFromRegistry(future, { status: 'On board', vessel: 'MV CELEBRITY APEX', embarked_at: null }, VIDX, TODAY), null);
+  const today = { ship: 'Navigator', brand: 'Royal Caribbean', sign_on: '2026-03-06', sign_off: TODAY };
+  assert.equal(placeFromRegistry(today, { status: 'On board', vessel: 'MV CELEBRITY APEX', embarked_at: null }, VIDX, TODAY), null);
+});
+
+test('an undated row places nobody unless TDG has them On board, on a hull it recognises', () => {
+  const stale = { ship: 'Navigator', brand: 'Royal Caribbean', sign_on: '2026-03-06', sign_off: '2026-09-02' };
+  for (const status of ['Earmarked', 'On Vacation', 'Inactive', null]) {
+    assert.equal(placeFromRegistry(stale, { status, vessel: 'MV CELEBRITY APEX', embarked_at: null }, VIDX, TODAY), null, String(status));
+  }
+  assert.equal(placeFromRegistry(stale, { status: 'On board', vessel: 'MV NORWEGIAN PRIMA', embarked_at: null }, VIDX, TODAY), null);
+});
+
 test('an unrecognised vessel places nobody — a guessed hull is worse than none', () => {
   assert.equal(placeFromRegistry(blank, { status: 'On board', vessel: 'MV NORWEGIAN PRIMA', embarked_at: '2026-07-25' }, VIDX, TODAY), null);
   assert.equal(placeFromRegistry(blank, { status: 'On board', vessel: '', embarked_at: '2026-07-25' }, VIDX, TODAY), null);
