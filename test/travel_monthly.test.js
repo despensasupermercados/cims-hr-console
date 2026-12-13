@@ -251,3 +251,21 @@ test("the training centre: last year on file as a total only reads a dash per li
   assert.match(row, /\$800/); assert.match(row, /\u2014/); assert.equal(/\$0</.test(row), false);
   assert.match(html, /\$2,072/); // the total is said
 });
+
+// Night watch, 11 Dec 2026: last year's rows carry a cruise line only where TDG's bill placed them. On production the 2025
+// workbook has no ship and the bill on file starts in July 2025, so $67,548 of Jan–May 2025 (52% of last year's Jan–Oct) had
+// no line. The table printed last year's column without it and a blank on "Not placed": every line read as up on 2025 while
+// crew travel was down. The unplaced money is counted on both sides, so each column adds up to the crew total.
+test("by cruise line: last year's money the bill never placed is its own row, so each column adds up to the crew total", () => {
+  const t = travel();
+  for (const r of t.records) if (r.year === 2025 && r.kind === "crew" && r.month <= 5) r.client = null; // before the first bill
+  const m = buildTravelMonthly({ travel: t, training: TRAINING, today: "2026-12-28" });
+  assert.equal(m.unplacedPrev, 5 * 14000);
+  assert.equal(m.lines.reduce((a, l) => a + l.prev, 0) + m.unplacedPrev, m.crew.ytdPrev);
+  assert.equal(m.lines.reduce((a, l) => a + l.amount, 0) + m.unplaced, m.crew.ytd);
+  const html = travelMonthlyEmail(m).html;
+  const row = html.slice(html.indexOf("Not placed on a cruise line"), html.indexOf("</tr>", html.indexOf("Not placed on a cruise line")));
+  assert.ok(row.includes("$70,000"), "last year's unplaced money is printed on the row");
+  // nothing unplaced on either side: no such row
+  assert.equal(travelMonthlyEmail(buildTravelMonthly({ travel: travel(), training: TRAINING, today: "2026-12-28" })).html.includes("Not placed on a cruise line"), false);
+});
