@@ -8,7 +8,7 @@
 import { AUDIT_HOST, isAuditHost, auditShellPath, contractLabel, normShip, iso, aboardOf, isOpenRequest, SHIP_OPEN_SQL } from "./audit.js";
 import { AUDIT_HTML, AUDIT_MANIFEST, AUDIT_SW } from "./audit_ui.js";
 import { installAuditRequest, isLive } from "./audit_request.js";
-import { feedbackPlain, intelFallback, plainKey, rewritePlain, mergeIntel, numbersKept, datesKept } from "./audit_plain.js";
+import { feedbackPlain, auditPlain, intelFallback, plainKey, rewritePlain, mergeIntel, numbersKept, datesKept } from "./audit_plain.js";
 import { pickEngine, INTEL_MODEL_CLAUDE, INTEL_MODEL_WORKERSAI } from "./intelai.js";
 
 export const AUDIT_VERSION = "2026-10-16.r1";
@@ -137,9 +137,12 @@ export function installAudit(deps) {
     const cur = contracts.find((c) => c.current) || null;
     const count = P.count || null;
     const completed = count && count.n != null ? count.n : null;
-    const feed = mergeIntel(((P.people && P.people.feed) || []).filter((f) => f && !f.superseded).slice(0, 12).map((f) => ({
-      at: iso(f.at), kind: f.kind, who: personName(f.who), role: f.role || null, rating: f.rating != null ? f.rating : null,
-      text: f.kind === "feedback" ? feedbackPlain(f.answers) : String(f.text || "").slice(0, 2000),
+    // "What others said": never his own end-of-contract survey (§10m: his answers about CIMS stay HR's — the profile and the
+    // crew file); a filed audit reads its ratings (it has no text: both drew empty rows, night watch 14 Dec 2026)
+    const feed = mergeIntel(((P.people && P.people.feed) || []).filter((f) => f && !f.superseded && f.kind !== "survey").slice(0, 12).map((f) => ({
+      at: iso(f.at), kind: f.kind, who: personName(f.who), role: f.role || null,
+      rating: f.kind === "audit" ? (f.score != null ? Number(f.score) : null) : f.rating != null ? f.rating : null,
+      text: f.kind === "feedback" ? feedbackPlain(f.answers) : f.kind === "audit" ? auditPlain(f.ratings) : String(f.text || "").slice(0, 2000),
       full: f.kind === "intel" ? String(f.text || "") : null,
     })));
     for (const f of feed) if (f.kind === "intel") { if (f.whoAll) f.who = f.whoAll; delete f.whoAll; if (!f.others.length) delete f.others; }

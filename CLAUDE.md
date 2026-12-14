@@ -2094,6 +2094,10 @@ Dexter's audit app on this worker: design `docs/AUDIT_DESIGN.md`, plan `docs/AUD
   summary does not (`numbersKept`) or names a day the summary does not (`datesKept`: "early October" never becomes
   "October 8", which the first live rewrite did); no engine / refused → the summary's first sentence. The stored report stays under
   "Full report". A brand chip clears a search left in the box ("qu" + Azamara showed Quest alone). `test/audit_plain.test.js`.
+  **No empty row** (night watch, 14 Dec 2026): the profile's feed gained kinds after the briefing was built, and the briefing
+  gave each its `text`, which two do not carry. The seafarer's own end-of-contract survey (§10m) is left out (his answers
+  about CIMS stay HR's; 33 of 48 briefings drew an empty "survey" row); a filed audit reads its four ratings, its score the
+  chip (`auditPlain`; Independence drew an empty "Audit" row). Pinned by `test/audit_routes.test.js`.
   **One incident, one entry** (Miguel, same day: "if you see that it's the same problem, just merge them into one"):
   `mergeIntel` folds field-intel reports with the same text, or, within 14 days, the same dollar amount ($100+) or **two
   or more of the same counts** (Miguel, 20 Oct 2026, "2. yes": Ray's two reports on Kevin Jugao, 8 and 10 Sep, "17 boxes" /
