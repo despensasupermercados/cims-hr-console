@@ -325,6 +325,14 @@ export function buildCrewProfile(input) {
     const cOff = c.off || today, rOff = r.off || today;
     if (c.on < rOff && cOff > r.on) checks.push({ key: "counter_overlap", text: "The Contract Counter has a " + c.ship + " contract from " + fmtD(c.on) + " that overlaps the file’s (embarked " + fmtD(r.on) + "). TDG’s two files disagree; both are shown and counted until TDG corrects one." });
   }
+  // ...and on ANOTHER hull for the same sign-on (bug hunt 14 Dec 2026: Osorio, Legend and Freedom from 8 Dec; Calayag, Radiance
+  // and Navigator from 2 Feb; Tuazon, Jewel and Explorer from 6 Jun — each statement counts the days twice and nothing said so).
+  // Said only; folding across ships is Miguel's call (§6).
+  for (const c of contracts) if (c.src === "counter") for (const r of contracts) {
+    if (r === c || r.src !== "tdg" || key(r.ship) === key(c.ship) || !c.on || !r.on) continue;
+    if (Math.abs(Date.parse(c.on) - Date.parse(r.on)) > 7 * 864e5) continue;   // ABSORB_DAYS: the same sign-on
+    checks.push({ key: "counter_overlap", text: "The Contract Counter has a " + c.ship + " contract from " + fmtD(c.on) + " beside the file’s " + r.ship + " contract (embarked " + fmtD(r.on) + "): TDG’s two files name two ships for one sign-on. Both are shown and counted until TDG corrects one." });
+  }
 
   // ---- activity: who did what, newest first (the activity log + every TDG file that moved the status)
   const activity = A(I.activity).map((a) => ({ at: a.at, who: whoOf(a.user_id), text: (ACTIONS[a.action] || String(a.action || "").replace(/_/g, " ")) + activityDetail(a, sc) }));

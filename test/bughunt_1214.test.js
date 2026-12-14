@@ -130,3 +130,14 @@ test("6. 'today' on the day, never 'in 0 d' / 'OFF IN 0 D'; an early end in mont
   assert.doesNotMatch(src, /x\.earlyDays\+' d early'/);
   assert.match(src, /file:'Ended per TDG file'/);
 });
+
+test("7. a Counter contract on ANOTHER ship for the same sign-on is flagged on the profile (Osorio, Calayag, Tuazon)", () => {
+  const reg = [{ sc: "SC-0038401", ship: "Legend", on: "2025-12-08", off: "2026-08-22", source: "registry", is_current: false, offSource: "tdg" }];
+  const counter = [{ sc: "SC-0038401", ship: "Freedom", on: "2025-12-08", off: "2026-08-22", source: "counter", is_current: false }];
+  const prof = buildCrewProfile({ today, crew: { agency_id: "SC-0038401" }, legs: reg.concat(counter) });
+  const flag = prof.checks.find((c) => c.key === "counter_overlap");
+  assert.ok(flag && /Freedom contract from Dec 8, 2025 beside the file’s Legend contract/.test(flag.text), flag && flag.text);
+  // a Counter contract on another ship whose sign-on is far from the file's (an earlier contract) is no flag
+  const prof2 = buildCrewProfile({ today, crew: { agency_id: "SC-1" }, legs: [{ ...reg[0], sc: "SC-1" }, { ...counter[0], sc: "SC-1", on: "2025-01-10", off: "2025-08-10" }] });
+  assert.equal(prof2.checks.filter((c) => c.key === "counter_overlap").length, 0);
+});

@@ -204,3 +204,26 @@ test("8 Dec: the kept record keeps a contract's hull when an Earmarked row names
   const rows = d.prepare("SELECT sc, vessel, closed_run_at FROM registry_contract ORDER BY sc").all().map((r) => ({ ...r }));
   assert.deepEqual(rows, [{ sc: "SC-G", vessel: "MV VOYAGER OF THE SEAS", closed_run_at: null }, { sc: "SC-P", vessel: "MV CELEBRITY XCEL", closed_run_at: null }]);
 });
+
+// Bug hunt, 14 Dec 2026 (latent: no production row hit it that day). Two copies of one contract TDG re-dated: (A) the
+// superseded copy was read as the NEXT contract and cut the survivor to a day; (B) the copy the latest file still carries
+// ranked as the oldest, so a stale closed copy beat TDG's debark; (C, D) Rita's typed sign-off filed under the other copy's
+// embark was lost and the file's drop date stood.
+test("14 Dec 2026: a re-dated contract is drawn whole, the open copy wins, Rita's date is found under either embark", () => {
+  const V = [{ name: "Journey", brand: "Azamara" }, { name: "Voyager", brand: "Royal Caribbean" }];
+  const row = (sc, vessel, embarked_at, debarked_at, closed_run_at) => ({ sc, name: sc, vessel, embarked_at, debarked_at, closed_run_at });
+  const f = (L) => L.map((l) => [l.ship, l.on, l.off, l.offSource]);
+  assert.deepEqual(f(keptLegs({ kept: [row("A", "MV AZAMARA JOURNEY", "2026-07-24", null, "2026-12-28T08:00:00Z"), row("A", "MV AZAMARA JOURNEY", "2026-07-25", null, "2026-12-11T08:02:31Z")], registry: [], edits: [], vessels: V })),
+    [["Journey", "2026-07-24", "2026-12-28", "file"]]);
+  assert.deepEqual(f(keptLegs({ kept: [row("B", "MV VOYAGER OF THE SEAS", "2026-04-14", "2026-11-13", null), row("B", "MV VOYAGER OF THE SEAS", "2026-04-16", null, "2026-11-01T08:00:00Z")], registry: [], edits: [], vessels: V })),
+    [["Voyager", "2026-04-14", "2026-11-13", "tdg"]]);
+  const C = [row("C", "MV VOYAGER OF THE SEAS", "2026-04-16", null, "2026-05-01T08:00:00Z"), row("C", "MV VOYAGER OF THE SEAS", "2026-04-06", null, "2026-11-28T08:00:00Z")];
+  assert.deepEqual(f(keptLegs({ kept: C, registry: [], edits: [{ sc: "C", seq: 1, on_key: "2026-04-16", sign_off: "2026-11-13", updated_at: "2026-10-26T09:20:47Z" }], vessels: V })),
+    [["Voyager", "2026-04-06", "2026-11-13", "rita"]]);
+  const D = [row("D", "MV VOYAGER OF THE SEAS", "2026-04-06", null, "2026-05-01T08:00:00Z"), row("D", "MV VOYAGER OF THE SEAS", "2026-04-16", null, "2026-11-28T08:00:00Z")];
+  assert.deepEqual(f(keptLegs({ kept: D, registry: [], edits: [{ sc: "D", on_key: "2026-04-06", sign_off: "2026-11-13", updated_at: "2026-10-26T09:20:47Z" }], vessels: V })),
+    [["Voyager", "2026-04-16", "2026-11-13", "rita"]]);
+  // a real next contract on another hull still ends a file-dated one the day before (8 Dec 2026)
+  assert.deepEqual(f(keptLegs({ kept: [row("E", "MV VOYAGER OF THE SEAS", "2026-04-06", null, "2026-11-28T08:00:00Z"), row("E", "MV AZAMARA JOURNEY", "2026-11-20", null, "2026-12-11T08:00:00Z")], registry: [], edits: [], vessels: V }))[0],
+    ["Voyager", "2026-04-06", "2026-11-19", "file"]);
+});
