@@ -33,7 +33,7 @@ const SHIP_KEYS = buildShipKeys(VESSEL_REF); // the immutable reference table, k
 import { applyOverride, OVR_FIELDS } from "./override.js";
 import { contractLedgerRow, psRank, psSalary } from "./ledger.js";
 import { contractCounts, fullContracts, deriveStatus } from "./contracts.js";
-import { parseCompletedContracts, bridgeCounts, diffCounts, cumulativeContracts, completedSince } from "./contract_count.js";
+import { parseCompletedContracts, bridgeCounts, diffCounts, cumulativeContracts, completedSince, normId as normCountId } from "./contract_count.js";
 import { scheduleBySc, crewStatus, NOT_IN_FILE, TDG_ABSENT_JOIN, TDG_ABSENT_COL, isOffFleet, OFF_FLEET } from "./crew_status.js";
 import { buildCrewProfile, statementContracts, feedbackFile } from "./crew_profile.js";
 import { statementEmail, TEMPLATE_ID as STATEMENT_TEMPLATE_ID } from "./emails/hr.statement.v2.js";
@@ -1461,7 +1461,10 @@ async function apiContractCountImport(request, env, session) {
   // ... or a row the file carries that the roster could not place THIS time (16 Oct 2026: a hidden roster row, a respelt
   // name): its loaded count is held under the id the file still lists, never deleted as "gone".
   const unmatchedIds = new Set((unmatched || []).map((u) => String(u.id || "")).filter(Boolean));
-  const notInFile = (curRes.results || []).filter((r) => r.sc && !inFile.has(r.sc) && !heldSc.has(r.sc) && !(r.km && (dupIds.has(String(r.km)) || unmatchedIds.has(String(r.km))))).map((r) => ({ sc: r.sc, completed: r.completed, as_of: r.as_of || null }));
+  // ... or a row whose count cell cannot be read (blank, "-", "TBD"): the file still carries the crew (bug hunt 14 Dec 2026 —
+  // the row was listed unparsed AND "not in this file", and Apply deleted the TDG count)
+  for (const u of parsed.unparsed || []) if (u && u.id) unmatchedIds.add(String(u.id));
+  const notInFile = (curRes.results || []).filter((r) => r.sc && !inFile.has(r.sc) && !heldSc.has(r.sc) && !(r.km && (dupIds.has(normCountId(r.km)) || unmatchedIds.has(normCountId(r.km))))).map((r) => ({ sc: r.sc, completed: r.completed, as_of: r.as_of || null }));
   const report = {
     asOf, loadedAsOf, olderThanLoaded, tabs: parsed.tabs, crewInFile: parsed.rows.length + parsed.duplicates.reduce((n, d) => n + d.rows.length, 0),
     matched: matched.length, unmatched: unmatched.filter((u) => !u.collision).length, changes, unchanged: same.length, // collisions are listed apart
@@ -1532,12 +1535,13 @@ async function apiDaysWorked(env, url) {
 // Travel expenses — 2025 seeded as history; 2026+ uploaded in-app by Rita (replace-by-year).
 // kind = 'crew' (monthly sheets) | 'shoreside' (CIMS staff sheet) so the dashboard can show
 // totals with and without shoreside management.
-async function insertTravel(env, recs, year) {
+// run = a token in every id this call writes (applyTravelYear: the new year goes in under it, then the old rows go).
+async function insertTravel(env, recs, year, run = "") {
   const stmt = env.DB.prepare("INSERT INTO travel_expense (id,year,month,leg,kind,crew_name,ship,air,hotel,medical,visa,food,transport,other,total) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
   for (let i = 0; i < recs.length; i += 100) {
     await env.DB.batch(recs.slice(i, i + 100).map((r, j) => {
       const y = year || r.year;
-      return stmt.bind("tx_" + y + "_" + r.month + "_" + (r.kind || "crew") + "_" + (i + j), y, r.month, r.leg, r.kind || "crew", r.crew_name, r.ship || null, r.air, r.hotel, r.medical, r.visa, r.food, r.transport, r.other || 0, r.total);
+      return stmt.bind("tx_" + y + "_" + (run ? run + "_" : "") + r.month + "_" + (r.kind || "crew") + "_" + (i + j), y, r.month, r.leg, r.kind || "crew", r.crew_name, r.ship || null, r.air, r.hotel, r.medical, r.visa, r.food, r.transport, r.other || 0, r.total);
     }));
   }
 }
@@ -1636,16 +1640,24 @@ async function apiTravelImport(request, env, session) {
     const s = travelSummarize(recs);
     // the names this workbook carries that the roster cannot place — Rita sees them BEFORE Apply; and the months on file
     // this workbook has NO sheet for (Apply replaces the year whole, so those months would go — said before the click)
-    const [crewRes, missing] = await Promise.all([env.DB.prepare("SELECT agency_id, first_name, last_name FROM crew").all(), travelMonthsMissing(env, b.sheets, year)]);
+    const [crewRes, missing, cimsMissing] = await Promise.all([env.DB.prepare("SELECT agency_id, first_name, last_name FROM crew").all(), travelMonthsMissing(env, b.sheets, year), travelCimsMissing(env, b.sheets, year)]);
     const unmatched = unmatchedTravel(annotateTravel(recs, crewRes.results));
     const months = [...new Set(Object.keys(b.sheets || {}).map((n) => monthNum(n)).filter(Boolean))].sort((a, c) => a - c);
-    return json({ dryRun: true, year, records: recs.length, total: s.total, crew: s.crew, byLeg: s.byLeg, byKind: s.byKind, unmatched, months, missing });
+    return json({ dryRun: true, year, records: recs.length, total: s.total, crew: s.crew, byLeg: s.byLeg, byKind: s.byKind, unmatched, months, missing, cimsMissing });
   }
   return json(await applyTravelYear(env, recs, year, (session && session.email) || "?", "upload"));
 }
 // The months of `year` that hold crew rows on file and that `sheets` carries no month sheet for (the CIMS sheet is every
 // month's shoreside; a month sheet present but empty still carries its month). Replacing the year from such a workbook
 // would silently drop those months — the Upload page says so, the inbox holds the file (27 Oct 2026).
+// ...and the shoreside team's sheet (bug hunt 14 Dec 2026): the year is replaced whole, crew AND shoreside, and the guard above
+// read the crew months only — a workbook without its CIMS sheet (removed, renamed "CIMS 2026") wiped the year's shoreside
+// travel (2026: 44 rows, $42,167.95) and the inbox loaded it. -> the shoreside rows on file it would remove, or 0.
+async function travelCimsMissing(env, sheets, year) {
+  if (Object.keys(sheets || {}).some((n) => String(n).toUpperCase().trim() === "CIMS")) return 0;
+  const r = await env.DB.prepare("SELECT COUNT(*) AS n FROM travel_expense WHERE year=? AND kind='shoreside'").bind(+year).first().catch(() => null);
+  return (r && r.n) || 0;
+}
 async function travelMonthsMissing(env, sheets, year) {
   const have = new Set(Object.keys(sheets || {}).map((n) => monthNum(n)).filter(Boolean));
   const rows = (await env.DB.prepare("SELECT DISTINCT month FROM travel_expense WHERE year=? AND kind='crew'").bind(+year).all()).results;
@@ -1654,8 +1666,14 @@ async function travelMonthsMissing(env, sheets, year) {
 // The ONE path that replaces a travel year — the Upload page and the SharePoint sync both come here (§10j).
 async function applyTravelYear(env, recs, year, by, source) {
   await ensureTravel(env);
-  await env.DB.prepare("DELETE FROM travel_expense WHERE year=?").bind(year).run();
-  if (recs.length) await insertTravel(env, recs, year);
+  // THE ORDER OF THE WRITES (bug hunt 14 Dec 2026, as the bill's 27 Oct rule): the year was deleted first and its rows went in
+  // 100 at a time, so a batch that failed (D1, a killed run) left the year half loaded with no data_log line and Rita told
+  // "Import failed". Now the new rows go in under this run's token, then the year's other rows go in one statement; a failure
+  // before that removes what this run wrote and the year on file stands.
+  const run = "r" + crypto.randomUUID().replace(/-/g, "").slice(0, 10);
+  try { if (recs.length) await insertTravel(env, recs, year, run); }
+  catch (e) { await env.DB.prepare("DELETE FROM travel_expense WHERE year=? AND id LIKE ?").bind(year, "tx_" + year + "_" + run + "_%").run().catch(() => {}); throw e; }
+  await env.DB.prepare("DELETE FROM travel_expense WHERE year=? AND id NOT LIKE ?").bind(year, "tx_" + year + "_" + run + "_%").run();
   await logData(env, "travel_expense (" + year + ", by " + by + (source && source !== "upload" ? ", " + source : "") + ")", recs.length, "replaced year " + year);
   return { ok: true, year, applied: recs.length };
 }
@@ -1866,6 +1884,8 @@ function syncDeps(env) {
       if (meta && meta.holdUnreconciled) {
         const missing = await travelMonthsMissing(env, sheets, year);
         if (missing.length) return { held: "months_missing", year: +year, missing };
+        const shore = await travelCimsMissing(env, sheets, year);
+        if (shore) return { held: "cims_missing", year: +year, shoreside: shore };
       }
       return applyTravelYear(env, parseTravelSheets(sheets, year), year, meta.by, meta.source);
     },
@@ -6541,6 +6561,7 @@ async function previewTravel(){
     +'<div class=csub style="margin-top:4px">Sign-on $'+Number(r.byLeg.on||0).toLocaleString()+' · Sign-off $'+Number(r.byLeg.off||0).toLocaleString()+' · Transfer $'+Number(r.byLeg.transfer||0).toLocaleString()+'</div></div>';
   h+='<div class=csub style="margin-top:6px;color:var(--amber)">Applying replaces all '+r.year+' travel records (2025 history is untouched).</div>';
   if(r.missing&&r.missing.length){var MN=['','Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];h+='<div class=csub style="margin-top:6px;color:var(--red)"><b>This workbook has no sheet for '+r.missing.map(function(m){return MN[m]||m;}).join(', ')+'</b>, which '+r.year+' on file carries. Apply removes those months — check the workbook before you apply.</div>';}
+  if(r.cimsMissing){h+='<div class=csub style="margin-top:6px;color:var(--red)"><b>This workbook has no CIMS sheet</b>, and '+r.year+' on file carries '+r.cimsMissing+' shoreside row'+(r.cimsMissing===1?'':'s')+'. Apply removes them — check the workbook before you apply.</div>';}
   if(r.records>0)h+='<button class="btn" style="margin-top:10px" onclick="applyTravel()">Apply '+r.year+' ('+r.records+' items)</button>';
   else h+='<div class=csub style="margin-top:8px">No travel line items found in that workbook.</div>';
   $('#imp').innerHTML=h;

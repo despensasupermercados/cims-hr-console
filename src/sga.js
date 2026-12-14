@@ -223,7 +223,10 @@ export function parseSgaManning(rows, period = {}) {
       continue;
     }
     // a crew line carries TDG's ref; without one it must at least name someone AND bill something (a signature row does not)
-    if (!m && !(name && (amount || lastNum(r)))) continue;
+    // ...or carry any figure in a cost column: a line billed and refunded in the same month nets to 0 and was dropped with its
+    // columns (bug hunt 14 Dec 2026; November 2025's agency / joining / accounting / refund are on its summary, not its lines)
+    const anyCost = Object.values(h.cols).flat().some((j) => j >= 0 && r[j] !== "" && r[j] != null && isNumCell(r[j]) && num(r[j]) !== 0);
+    if (!m && !(name && (amount || lastNum(r) || anyCost))) continue;
     // VESSELS is a merged header: the hull sits under it or one to three cells to its right (September 2026: one right)
     const vessel = h.vesselCol >= 0 ? txt(r.slice(h.vesselCol, h.vesselCol + 4).map(txt).find((x) => x && !isNumCell(x)) || "") || null : null;
     const rec = { ref: m ? ref : null, ship_code: m ? m[1] : null, year: period.year || null, month: period.month || null,
