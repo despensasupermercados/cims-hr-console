@@ -24,8 +24,12 @@ export const FORECAST_MIN_MONTHS = 3; // a run-rate from fewer covered months is
 export const THIN_SHARE = 0.3;
 export const THIN_MIN_BASE = 3;
 const median = (a) => { const b = a.slice().sort((x, y) => x - y), n = b.length; return n ? (n % 2 ? b[(n - 1) / 2] : (b[n / 2 - 1] + b[n / 2]) / 2) : 0; };
-export function postedMonths(actuals, loaded) {
+// A month at the end with NO crew row at all is not posted either, whatever came before it (bug hunt, 14 Dec 2026): a new
+// year's workbook sent in February with January's sheet still empty read "100% under budget, Jan" — the ratio above cannot
+// judge the year's first months. `moves` = crew rows per month (optional).
+export function postedMonths(actuals, loaded, moves = null) {
   let n = Math.max(0, Math.min(loaded, actuals.length));
+  while (n > 0 && moves && !moves[n - 1]) n--;
   while (n > THIN_MIN_BASE && actuals[n - 1] < THIN_SHARE * median(actuals.slice(0, n - 1))) n--;
   return n;
 }
@@ -82,7 +86,10 @@ export function buildTravelMonthly({ travel, training = [], sga = null, today })
   const budgetMo = (travel && travel.budgetMo) || TRAVEL_BUDGET_MO;
   const ended = closedMonths(day, year);                       // months of `year` that have ended
   const closedMap = (travel && travel.closed) || {};
-  const loaded = Math.min(ended, closedMap[year] != null ? +closedMap[year] : ended); // …and are in the workbook
+  // …and are in the workbook. A year /api/travel has no row for has NO workbook loaded (bug hunt, 14 Dec 2026): it read as
+  // every finished month loaded, so February 2027 with only the 2026 workbook on file said "100% under budget, Jan" and the
+  // reminder found nothing missing.
+  const loaded = Math.min(ended, closedMap[year] != null ? +closedMap[year] : 0);
   const asOf = (travel && travel.workbookAsOf && travel.workbookAsOf[year]) || null;
   const recs = ((travel && travel.records) || []).filter((r) => r && (r.year === year || r.year === prev));
   const of = (y, kind) => recs.filter((r) => r.year === y && (r.kind || "crew") === kind);
@@ -90,7 +97,7 @@ export function buildTravelMonthly({ travel, training = [], sga = null, today })
 
   // ---- crew travel, month by month
   const mY = byMonthOf(crewY), mP = byMonthOf(crewP), nY = countByMonth(crewY), nP = countByMonth(crewP);
-  const covered = postedMonths(mY, loaded); // …and are posted (the thin tail left out)
+  const covered = postedMonths(mY, loaded, nY); // …and are posted (the thin tail, and a tail with no crew row, left out)
   const inCov = (r) => r.month >= 1 && r.month <= covered;
   const months = MONTH_NAMES.map((name, i) => {
     const state = i < covered ? "covered" : i < loaded ? "thin" : i < ended ? "not_loaded" : "open";

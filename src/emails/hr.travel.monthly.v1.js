@@ -107,7 +107,8 @@ export function travelMonthlyEmail(model, { test = false } = {}) {
     c.months.filter((x) => x.state === "thin").map((x) => x.name + " " + usd(x.actual) + ", " + x.moves + (x.moves === 1 ? " movement" : " movements") + " with a cost").join(" &nbsp;&middot;&nbsp; "),
     note((m.thin.length === 1 ? "This month is" : "These months are") + " in the workbook but under a third of a usual month, so " + (m.thin.length === 1 ? "it is" : "they are") + " left out of every total and of the budget here until the costs are typed in. Once the workbook is complete, send it to " + B("sga@cims.work") + ".", AMBER), true);
   if (m.notLoaded.length) attention += card(listOf(m.notLoaded), pill("Not in the workbook on file", AMBER, AMBER_TINT),
-    "Workbook on file loaded " + esc(longDate(m.workbookAsOf)) + " &nbsp;&middot;&nbsp; " + m.notLoaded.length + (m.notLoaded.length === 1 ? " finished month" : " finished months") + " after it",
+    (m.workbookAsOf ? "Workbook on file loaded " + esc(longDate(m.workbookAsOf)) + " &nbsp;&middot;&nbsp; " + m.notLoaded.length + (m.notLoaded.length === 1 ? " finished month" : " finished months") + " after it"
+      : "No " + Y + " workbook on file yet &nbsp;&middot;&nbsp; " + m.notLoaded.length + (m.notLoaded.length === 1 ? " finished month" : " finished months")),
     note("These months are left out of every figure here, never counted as $0. Send the current " + B("UPDATED - Travel Expenses " + Y) + " workbook to " + B("sga@cims.work") + " from a dg3.com address; the console loads it within the hour and the next email carries it.", AMBER), true);
   if (c.overMonths.length) attention += card(listOf(c.overMonths), pill("Over $" + Math.round(m.budgetMo / 1000) + "K", RED, RED_TINT),
     c.months.filter((x) => x.state === "covered" && x.variance < 0).map((x) => x.name + " " + usd(x.actual) + " (" + usd(-x.variance) + " over)").join(" &nbsp;&middot;&nbsp; "), "", true);

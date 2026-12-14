@@ -269,3 +269,31 @@ test("by cruise line: last year's money the bill never placed is its own row, so
   // nothing unplaced on either side: no such row
   assert.equal(travelMonthlyEmail(buildTravelMonthly({ travel: travel(), training: TRAINING, today: "2026-12-28" })).html.includes("Not placed on a cruise line"), false);
 });
+
+// Bug hunt, 14 Dec 2026: a year /api/travel has no row for has no workbook loaded. With only the 2026 workbook on file, the
+// February 2027 email read "100% under budget, Jan" and the Thursday reminder found nothing missing. And a new year's
+// workbook whose January sheet has no crew row yet is not a posted $0 month either.
+test("a year with no workbook, or a tail month with no crew row, is not posted (14 Dec 2026)", async () => {
+  const rows = [];
+  for (let m = 1; m <= 12; m++) rows.push(rec(2026, m, "crew", "Cruz, Ana", 13000));
+  const t = { today: "2027-02-22", budgetMo: 15000, closed: { 2026: 12, 2025: 12 }, workbookAsOf: {}, records: rows };
+  const m = buildTravelMonthly({ travel: t, today: "2027-02-22" });
+  assert.equal(m.year, 2027); assert.equal(m.covered, 0); assert.deepEqual(m.notLoaded, ["Jan"]);
+  const mail = travelMonthlyEmail(m);
+  assert.doesNotMatch(mail.subject, /under budget/);
+  assert.match(mail.html, /No 2027 workbook on file yet/);
+  assert.doesNotMatch(mail.html, /Workbook on file loaded +&nbsp;/);
+  const sent = [];
+  const svc = installTravelMonthly({ travel: async () => t, training: async () => [], getMeta: async () => null,
+    setMeta: async (e, k, v) => sent.push(["meta", k, v]), send: async (e, env) => { sent.push(["mail", env.subject]); return { ok: true }; },
+    log: async () => {}, now: () => new Date("2027-02-18T08:00:00Z") });
+  const r = await svc.remind({ TRAVEL_REMINDER_TO: "rita@example.com" }, { scheduledTime: Date.parse("2027-02-18T08:00:00Z") });
+  assert.equal(r.sent, true); assert.deepEqual(r.missing, ["Jan"]);
+  // the 2027 workbook is loaded in February, January's crew sheet still empty (only the shoreside sheet typed)
+  const t2 = { ...t, closed: { 2027: 1, 2026: 12, 2025: 12 }, records: rows.concat([rec(2027, 1, "shoreside", "Dexter Lawrance", 900)]) };
+  const m2 = buildTravelMonthly({ travel: t2, today: "2027-02-22" });
+  assert.equal(m2.covered, 0); assert.equal(m2.crew.ytdBudget, 0);
+  assert.doesNotMatch(travelMonthlyEmail(m2).subject, /under budget/);
+  assert.equal(postedMonths([5000, 0], 2, [3, 0]), 1);          // a tail month with no crew row
+  assert.equal(postedMonths([5000, 0, 4000], 3, [3, 0, 2]), 3);  // a quiet month with posted months after it stands
+});
