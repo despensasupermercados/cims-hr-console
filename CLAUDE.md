@@ -2035,6 +2035,51 @@ an audit requested in the contract (sent / documents in, not cancelled, not a TE
 (`audit_pending`, `PENDING_AUDITS_SQL`); an audit read that fails refuses the commit (`audits_unread`, 503), never "none
 pending". The card read 0 for a handover signed 2 days after the sign-off, and "no audit: full points" for one still being graded.
 
+## 11j. Invariants from the 14 Dec 2026 bug hunt (Miguel: "review the code and find bugs and fix them . dont develop. just fix bugs found")
+Seven readers, every finding reproduced on the old code first. Pinned by `test/bughunt_1214.test.js` (the page in node:vm),
+`test/bughunt_1214_emails.test.js`, `test/bughunt_1214_imports.test.js` (real SQLite), `test/crew_survey.test.js`,
+`test/kept_contracts.test.js`, `test/travel_monthly.test.js` (the "14 Dec" tests).
+- **The Notes window draws every kind it is given** (`ntItem`): it had no colour for `survey`, threw, and stayed on
+  "Loading…" for every crew with an end-of-contract survey answer (53 crew) — no note could be added there.
+- **A contract still running past its sign-off (held / overdue) runs to today on the page too** (§11d): the contract
+  modal's notes (`contractNotes(..., cardOverdue(e))`), the Notes window's grouping (`ntGroup`, `k.current`), the career bar.
+- **A training visit is off the relief board's printers** (`printerLegsFromBoard`, `!l.visit`) **and the profile's "who took
+  over"** (a trainer's started card, `visitCards`) — §10i. **A trainer's card that has NOT started** is `planVisit` on the
+  board's projection (the trip's rule: `isVisit` over `contract_visit` + the trainer tag, read in the board's wave) and
+  `seatContexts` never names it the reliever (Onward, 25 Dec: the printer's card and Jonathan Alonzo's both start 8 Jan).
+- **Names and ports are text** on the relief panel (the picker passes the id only; `rEsc` on the name and every port),
+  `niceCity` (escaped: it is drawn into HTML everywhere) and the Hidden cards list. **"today"** on the day ("OFF TODAY",
+  the dashboard's "today"), never "in 0 d"; the early chip in months and days; `PF3_SRC.file` = "Ended per TDG file".
+  The crew file's survey label is "Crew survey" (it ran into the answers' column).
+- **The survey** (`surveyDue(legs, today, since, next)`): a next ship on a card that has not started (`openCards`, the run's
+  dep, visits excluded) within `SURVEY_TRANSFER_DAYS` is a transfer (Purnama: asked about Xcel 1 Dec, welcomed aboard
+  Getaway 11 Dec); a leg overlapping one of the same crew still RUNNING is not ended (a Counter contract kept beside the
+  file's carries Rita's typed date: Yambao, Edge; Tuazon, Explorer beside Jewel); two ENDED legs that overlap are one
+  contract, asked once (the file's leg before the Counter's, then the earlier sign-on). The reminder skips a crew hidden
+  after the invitation. The staff-house pass greets "A.J." with one full stop.
+- **The audit briefing's rush orders charge nobody when the schedule or the roster cannot be read** (`rushSummary` `unread`),
+  as the Score Card (§11i); a briefing with no running contract says so and keeps TDG's count.
+- **The monthly travel email**: a year `/api/travel` has no row for has NO workbook loaded (`closedMap[year]` missing = 0):
+  February 2027 with only the 2026 workbook read "100% under budget, Jan" and the reminder found nothing missing; a tail
+  month with no crew row at all is not posted (`postedMonths(..., moves)`); "No <year> workbook on file yet".
+- **Rita's travel workbook**: one without its CIMS sheet is held by the inbox (`cims_missing`) and said in red on the
+  Upload dry-run (`cimsMissing`) — the year is replaced whole and the guard read crew months only (2026: 44 shoreside rows,
+  $42,167.95); **the order of the writes** (`applyTravelYear`): the new rows go in under the run's token, then the year's
+  other rows go — a failure leaves the year as it was (the SGA's 27 Oct rule).
+- **The count file**: a row whose count cell cannot be read (blank, "-", "TBD") keeps the crew's loaded TDG count (it was
+  listed unparsed AND "not in this file", and Apply deleted it).
+- **TDG's bill**: a named line with no ref is kept when any cost column carries a figure (a line billed and refunded the
+  same month nets to 0 and was dropped). November 2025's agency +67.17 / joining +60 / accounting +60 / refund −187.17 are
+  on its summary sheet, not its lines: re-loading that bill on Upload data (Rita) restores them; nothing was rewritten.
+- **The kept contracts** (my 16 Nov / 8 Dec logic, corrected): the other copy of a contract TDG re-dated (same crew, hull,
+  `REDATE_DAYS`) is never its next contract; the copy the latest file still carries ranks NEWEST (`closed_run_at || "~"`,
+  as `contract_count.rankOf`); Rita's typed sign-off is found under either copy's embark. No production row moved on
+  14 Dec 2026 (before/after on the day's rows).
+- **The profile's "TDG's two files disagree"** also reads a Counter contract on ANOTHER ship for the same sign-on (within
+  7 days): Osorio (Legend / Freedom), Calayag (Radiance / Navigator), Tuazon (Jewel / Explorer) — each statement counts the
+  days twice. Said only; folding across ships is Miguel's call.
+- **Left for Miguel (money, §1)**: the Score Card findings of the same hunt, a draft pull request — see below once merged.
+
 ## 12. Performance invariants (2026-07-17 round-trip fix — don't regress these)
 The D1 data is tiny and sub-millisecond; console latency is Worker->D1 ROUND TRIPS. Pinned by
 `test/perf_invariants.test.js` (static guards, same approach as sqlsafety):
