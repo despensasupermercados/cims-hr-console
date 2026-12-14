@@ -15,6 +15,15 @@ const clean = (s) => String(s == null ? "" : s).replace(/\s+/g, " ").trim();
 const stop = (s) => (/[.!?]$/.test(s) ? s : s + ".");
 
 // Ray's, Rolando's and Dexter's answers (worker.js feedback form) as sentences. Unknown keys read "Label: value".
+// A filed audit on the briefing (night watch, 14 Dec 2026): its four ratings in words, the score riding as the row's chip.
+// The profile's audit item carries no `text`, so "What others said" drew it as an empty row (Independence).
+export function auditPlain(r) {
+  if (!r || typeof r !== "object") return "";
+  const RT = [["inventory", "Inventory"], ["technical", "Technical"], ["collaterals", "Collaterals"], ["overall", "Overall"]];
+  if (!RT.some(([k]) => r[k] != null && r[k] !== "")) return "";
+  return RT.map(([k, l]) => (r[k] != null && r[k] !== "" ? l + " " + r[k] : l + " not given")).join(" · ") + ".";
+}
+
 export function feedbackPlain(a) {
   if (!a || typeof a !== "object") return "";
   const out = [], used = new Set(["note"]);

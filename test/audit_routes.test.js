@@ -203,3 +203,29 @@ test("the briefing's ship audits include the Forms survey's, newest first", asyn
   assert.deepEqual(b.shipAudits.map((a) => [a.id, a.source || "app", a.score]), [["ar_1", "app", 5], ["forms-12", "forms", 4]]);
   assert.equal(b.shipAudits[1].crew, "Kevin Jugao");
 });
+
+// Night watch, 14 Dec 2026: the briefing's "What others said" read the profile's feed and gave every item its `text`. Two
+// kinds the profile added after the briefing carry none: the seafarer's own end-of-contract survey (§10m, 23 Oct 2026) and
+// Dexter's filed audit (P1, 19 Oct 2026). On production 33 of 48 briefings drew an empty "survey" row (41 rows, Vicedo's
+// Journey briefing among them) and Independence drew an empty "Audit" row. The survey is his own answers about CIMS, not
+// what others said about him, and it stays HR's (the crew file, the profile): the briefing leaves it out. A filed audit is
+// what Dexter said: it reads its four ratings, with its score as the chip.
+test("the briefing: no empty row — his own survey left out, a filed audit read as its ratings", async () => {
+  const prof = async () => ({ crew: { first_name: "Mark John", last_name: "Bornea" }, profile: {
+    contracts: [{ current: true, ship: "Independence", on: "2026-07-02", off: "2027-02-02", offSource: "card" }],
+    people: { feed: [
+      { at: "2026-11-28", kind: "note", who: "Rita", text: "Requested to extend till March - Pending." },
+      { at: "2026-11-16", kind: "audit", who: "Dexter · Audit", request: "ar_9", ratings: { inventory: 4, technical: 3, collaterals: 3, overall: 4 }, score: 4, from: "overall", strengths: null, improve: null, agreed: null, note: null, missing: 2, followups: [] },
+      { at: "2026-05-01", kind: "survey", who: "Crew survey", ship: "Journey", source: "forms", overall: 5, ret: 5, fives: 19, of: 19, low: [], fix: "More training", quick: false },
+      { at: "2026-04-01", kind: "audit", who: "Dexter · Audit", ratings: { inventory: 5, technical: 4, collaterals: 5, overall: null }, score: 4, from: "average", strengths: null, improve: null, agreed: null, note: null, missing: null, followups: [] },
+    ] }, checks: [] } });
+  const H4 = installAudit({ json, htmlResponse, ensureAudit: async () => {}, rotationSections: async () => SECTIONS, TODAY: () => "2026-12-14", crewProfile: prof });
+  const u = new URL("https://audit.cims.work/api/audit/brief?ship=Independence&sc=SC-0046170");
+  const b = await (await H4(u.pathname, new Request(u), { DB: fakeDb() }, u, S)).json();
+  assert.deepEqual(b.feed.map((f) => f.kind), ["note", "audit", "audit"], "his own survey is not what others said");
+  assert.equal(b.feed.filter((f) => !String(f.text || "").trim()).length, 0, "no row without words");
+  assert.equal(b.feed[1].text, "Inventory 4 · Technical 3 · Collaterals 3 · Overall 4.");
+  assert.equal(b.feed[1].rating, 4, "the score is the row's chip");
+  assert.equal(b.feed[2].text, "Inventory 5 · Technical 4 · Collaterals 5 · Overall not given.");
+  assert.ok(!JSON.stringify(b).includes("More training"), "nothing of the survey reaches the open site");
+});
