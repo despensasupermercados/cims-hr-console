@@ -391,7 +391,7 @@ test("his own answers on his profile and in the internal crew file, never on his
   assert.equal(f.quick, false);
   const file = feedbackFile(P, "2026-10-23");
   const item = file.groups.flatMap((g) => g.items).find((i) => i.kind === "survey");
-  assert.ok(item && item.label === "Crew survey (his own answers)");
+  assert.ok(item && item.label === "Crew survey"); // short enough for the PDF's label column (14 Dec 2026)
   assert.ok(item.lines.some((l) => l.label === "Fix first" && l.text === "Hotel before embarking"));
   const stmt = readFileSync(new URL("../src/statement.js", import.meta.url), "utf8").replace(/\/\/.*$/gm, "");
   assert.ok(!/crew_survey|kind === "survey"/.test(stmt), "the crew's statement never prints his survey");
@@ -623,4 +623,39 @@ test("8 Dec: a crew Rita hid is never asked", async () => {
   assert.equal(rep.invited.length, 0);
   assert.ok(!rep.failed.some((x) => x.sc === "SC-1"), "nothing to report for a hidden crew");
   assert.equal(mail.filter((m) => m.to.includes("raymond.quiming@gmail.com")).length, 0);
+});
+
+// Bug hunt, 14 Dec 2026 (each seen on production rows): a next ship booked on a card that has not started is a transfer
+// (Purnama: "how did Xcel go?" on 1 Dec, welcomed aboard Getaway on 11 Dec); a contract overlapping one TDG still holds is
+// not ended (a Counter contract kept beside the file's carries Rita's typed sign-off: Yambao, Edge; Tuazon, Explorer beside
+// Jewel); two ended legs that overlap are one contract, asked once; a crew hidden after the invitation is not reminded.
+test("14 Dec 2026: a booked next ship is a transfer, a contract TDG still holds is not over, overlapping legs are one, hidden is not reminded", async () => {
+  const T = "2026-10-23", since = "2026-10-01";
+  const ended = { sc: "A", ship: "Xcel", on: "2026-04-01", off: "2026-10-15", is_current: false, ours: true, offSource: "tdg", source: "registry" };
+  assert.equal(surveyDue([ended], T, since).length, 1);
+  assert.equal(surveyDue([ended], T, since, [{ sc: "A", ship: "Getaway", on: "2026-10-26", off: "2027-05-26" }]).length, 0, "a card 11 days after the sign-off");
+  assert.equal(surveyDue([ended], T, since, [{ sc: "A", ship: "Getaway", on: "2026-10-26", off: "2026-11-02", visit: true }]).length, 1, "a training visit is no successor");
+  assert.equal(surveyDue([ended], T, since, [{ sc: "A", ship: "Getaway", on: "2026-11-20", off: "2027-06-20" }]).length, 1, "36 days later: a homecoming");
+  // held: the file's contract runs (TDG has him aboard), the Counter's history leg beside it carries Rita's typed date
+  const fileHeld = { sc: "B", ship: "Edge", on: "2026-05-08", off: "2026-10-14", is_current: true, ours: true, offSource: "rita", source: "registry" };
+  const counter = { sc: "B", ship: "Edge", on: "2026-05-18", off: "2026-10-14", is_current: false, ours: true, offSource: "rita", source: "counter" };
+  assert.equal(surveyDue([fileHeld, counter], T, since).length, 0);
+  // both ended: one contract, the file's leg
+  const both = surveyDue([{ ...fileHeld, is_current: false, offSource: "tdg" }, counter], T, since);
+  assert.deepEqual(both.map((l) => l.source + " " + l.on), ["registry 2026-05-08"]);
+  assert.deepEqual(surveyDue([counter, { ...fileHeld, is_current: false, offSource: "tdg" }], T, since).map((l) => l.on), ["2026-05-08"], "whatever the order");
+  // two contracts that do NOT overlap are still two
+  assert.equal(surveyDue([{ ...ended, sc: "C" }, { ...ended, sc: "C", on: "2025-09-01", off: "2026-03-01" }], T, "2025-01-01").length, 1, "the old one is outside the catch-up window anyway");
+  // the reminder skips a crew hidden after the invitation
+  const { d, env, s, mail } = setup();
+  await call(s, env, "POST", "/api/survey/auto", { enabled: true });
+  d.prepare("UPDATE app_setting SET v='2026-10-15' WHERE k='crew_survey_auto_since'").run();
+  assert.deepEqual((await s.run(env, GATE)).invited.map((x) => x.sc), ["SC-1"]);
+  d.prepare("UPDATE crew_survey SET invited_at='2026-10-17T11:00:00Z'").run();
+  d.prepare("UPDATE crew SET redacted=1 WHERE agency_id='SC-1'").run();
+  const n = mail.length;
+  assert.deepEqual((await s.run(env, GATE)).reminded, []);
+  assert.equal(mail.length, n, "nothing went");
+  // the worker hands the run Rita's open cards (the transfer check)
+  assert.match(readFileSync(new URL("../src/worker.js", import.meta.url), "utf-8"), /openCards: async \(env\) => \{/);
 });

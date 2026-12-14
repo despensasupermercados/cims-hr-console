@@ -78,6 +78,7 @@ export function installSurvey(deps) {
   async function remind(env, row) {
     const o = String(origin(env)).replace(/\/+$/, "");
     const crew = await crewOf(env, row.agency_id).catch(() => null);
+    if (crew && crew.redacted) return { ok: false, error: "hidden" };   // hidden after the invitation: emailed by nothing (14 Dec 2026)
     const mail = surveyInviteEmail(mailData({ ...row, first: crew ? crew.first_name : row.crew_name }, o + "/hub/survey/" + row.token, today(), true));
     const cc = SURVEY_CC.filter((c) => c.toLowerCase() !== String(row.email).toLowerCase());
     const res = await sendMail(env, { to: [row.email], cc, replyTo: SURVEY_REPLY_TO, subject: mail.subject, html: mail.html, text: mail.text,
@@ -123,7 +124,9 @@ export function installSurvey(deps) {
     const since = await setting(env, "crew_survey_auto_since");
     const report = { invited: [], failed: [], reminded: [], skipped: [] };
     const skipOf = await skipLookup(env);
-    for (const leg of surveyDue(await boardLegs(env), today(), since)) {
+    // Rita's cards that have not started: a next ship within SURVEY_TRANSFER_DAYS is a transfer, not a homecoming (14 Dec 2026)
+    const cards = deps.openCards ? await deps.openCards(env).catch(() => []) : [];
+    for (const leg of surveyDue(await boardLegs(env), today(), since, cards)) {
       const why = skipOf(leg);
       if (why) { report.skipped.push({ sc: leg.sc, ship: leg.ship, off: iso(leg.off), why }); continue; } // listed on the report, Send anyway
       if (await askedFor(env, leg.sc, iso(leg.on))) continue;

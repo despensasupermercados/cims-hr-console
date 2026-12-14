@@ -41,7 +41,8 @@ export function printerLegsFromBoard(legs, vessels) {
   for (const v of (vessels || [])) if (v && v.name) brandOf[String(v.name).trim().toLowerCase()] = v.brand || null;
   const FULL = { Royal: "Royal Caribbean" };
   return (legs || [])
-    .filter((l) => l && l.ours && l.is_current && l.source !== "assignment" && l.ship && l.on)
+    // never a training visit (§10i: off the seats; bug hunt 14 Dec 2026 — a trainer aboard became the hull's printer, "OFF IN 4 D")
+    .filter((l) => l && l.ours && l.is_current && !l.visit && l.source !== "assignment" && l.ship && l.on)
     .map((l) => ({
       brand: brandOf[String(l.ship).trim().toLowerCase()] || FULL[l.brand] || l.brand || "?",
       ship_short: String(l.ship).trim(), sc: l.sc || null, crew_id: l.crew_id || null, crew_name: l.name || null,

@@ -290,7 +290,8 @@ export function composeStatement(data) {
         const top = pdf.top, col = KC[it.kind] || SLATE;
         pdf.textAt(fmtD(it.at), L, top, { size: 8.5, bold: true, color: INK });
         pdf.rect(L, top + 14, 5, 5, col);
-        pdf.textAt(it.label, L + 9, top + 12.5, { size: 7.5, bold: true, color: col });
+        // the label stays in its column (bug hunt 14 Dec 2026: "Crew survey (his own answers)" ran into the answers' first row)
+        pdf.textAt(fit(it.label, LX - 13, 7.5, true), L + 9, top + 12.5, { size: 7.5, bold: true, color: col });
         if (it.who) pdf.textAt(fit(it.who, LX - 14, 7.5), L, top + 24, { size: 7.5, color: SLATE });
         let first = true;
         if (it.tags.length) {

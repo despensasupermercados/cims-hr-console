@@ -432,10 +432,10 @@ export const AUDIT_HTML = String.raw`<!doctype html>
       var aboardFor = cur && cur.on ? md(cur.on, S.today) : "";
       var stats = [
         (function () { var me = aboard.filter(function (x) { return x.sc === sc; })[0], bn = me ? (String(me.contract || "").match(/on contract (\d+)/) || [])[1] : null;
-          return onNo ? { v: "Contract " + onNo, k: done + " completed" + (srcShort ? " · " + esc(srcShort) : "") } : bn ? { v: "Contract " + bn, k: "Not in TDG&#8217;s count file · per the Keyman board" } : { v: cur ? "On contract" : "Not aboard", k: "Count not on file" }; })(),
+          return onNo ? { v: "Contract " + onNo, k: done + " completed" + (srcShort ? " · " + esc(srcShort) : "") } : bn ? { v: "Contract " + bn, k: "Not in TDG&#8217;s count file · per the Keyman board" } : { v: cur ? "On contract" : "Not aboard", k: done ? done + " completed" + (srcShort ? " · " + esc(srcShort) : "") : "Count not on file" }; })(),
         { v: cur && cur.on ? (aboardFor || "Since today") : "–", k: cur && cur.on ? "Aboard since " + fmtD(cur.on) : "No running contract" },
         { v: cur && cur.off ? fmtD(cur.off) : "–", k: cur && cur.held ? "Past the sign-off · TDG has them aboard" : cur && cur.off ? "Signs off · " + esc(OFF_SRC[cur.offSource] || "per the board") : "No sign-off on file" },
-        { v: b.rush && b.rush.from ? String(b.rush.count || 0) : "–", k: b.rush && b.rush.from ? "Rush orders this contract" : "Rush orders · the portal did not answer" },
+        { v: b.rush && b.rush.from ? String(b.rush.count || 0) : "–", k: b.rush && b.rush.from ? "Rush orders this contract" : !(cur && cur.on) ? "Rush orders · no running contract" : "Rush orders · the portal did not answer" },
       ];
       h += '<section class="stats" style="--n:4">' + stats.map(function (s) { return '<div><span class="v">' + s.v + '</span><span class="k">' + s.k + "</span></div>"; }).join("") + "</section>";
 
@@ -459,7 +459,7 @@ export const AUDIT_HTML = String.raw`<!doctype html>
 
       // three facts about the ship and this contract
       var r = b.rush, sa = b.shipAudits || [], fu = b.followups || [];
-      var rushT = !r || !r.from ? ["Not read", "The order portal did not answer. Nothing is assumed."] : !r.count ? ["None", fmtD(r.from) + " to today, from the order portal."] : [r.count + (r.count === 1 ? " order · " : " orders · ") + usd(r.total), (r.his.count ? r.his.count + " charged to " + fn : "None charged to " + fn) + " · listed below"];
+      var rushT = (!r || !r.from) && !(cur && cur.on) ? ["No running contract", "Rush orders are read over a running contract."] : !r || !r.from ? ["Not read", "The order portal did not answer. Nothing is assumed."] : !r.count ? ["None", fmtD(r.from) + " to today, from the order portal."] : [r.count + (r.count === 1 ? " order · " : " orders · ") + usd(r.total), (r.his.count ? r.his.count + " charged to " + fn : "None charged to " + fn) + " · listed below"];
       var lastA = sa[0];
       h += '<section class="grid3">'
         + '<div class="card feat rowm"><span class="fi' + (r && r.his && r.his.count ? " r" : "") + '">' + ic("shopping-cart") + '</span><span class="xs">Rush orders this contract</span><b class="h3">' + rushT[0] + '</b><p class="sm">' + rushT[1] + "</p></div>"

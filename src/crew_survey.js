@@ -134,18 +134,37 @@ export const firstWord = (s) => String(s || "").trim().split(/\s+/)[0] || "";
 // A TRANSFER IS ONE CONTRACT (§10j, 21 days): a leg the same crew follows with another leg within SURVEY_TRANSFER_DAYS of its
 // sign-off is not the end of a contract — "Welcome home" to a crew moving ship to ship (8 Dec 2026 review). A visit is no leg.
 export const SURVEY_TRANSFER_DAYS = 21;
-export function surveyDue(legs, today, since) {
+// Bug hunt, 14 Dec 2026 (all three seen on production rows):
+//   - `next` = Rita's cards that have not started yet ({ sc, on, off, visit }): the schedule holds a card only from its
+//     sign-on, so a next ship 4–21 days after the sign-off was invisible on the survey day — Purnama was asked "how did
+//     Xcel go?" on 1 Dec and welcomed aboard Getaway on 11 Dec;
+//   - a contract that overlaps another of the same crew still RUNNING (TDG holds them aboard) is not ended — a Contract
+//     Counter contract kept as history beside the file's carries Rita's typed sign-off (Yambao, Edge; Tuazon, Explorer
+//     beside Jewel) and asked "welcome home" while TDG had them aboard;
+//   - two ENDED legs of the same crew that overlap in time are one contract, asked once: the file's leg before the
+//     Counter's, then the earlier sign-on (8 May and 18 May would have been two invitations the same morning).
+export function surveyDue(legs, today, since, next = []) {
   const lo = [addDays(today, -SURVEY_CATCHUP_DAYS), iso(since) || "0000-00-00"].sort().pop();
   const all = Array.isArray(legs) ? legs : [];
-  const seen = new Set(), out = [];
+  const succ = all.concat(Array.isArray(next) ? next : []);
+  const overlaps = (a, b) => iso(a.on) <= (iso(b.off) || "9999-12-31") && iso(b.on) <= (iso(a.off) || "9999-12-31");
+  const cand = [];
   for (const l of all) {
     if (!l || !l.sc || l.is_current || l.ours === false || l.visit || !iso(l.on) || !iso(l.off)) continue;
     if (!["tdg", "rita", "card"].includes(l.offSource)) continue;
     const off = iso(l.off);
     if (off > addDays(today, -SURVEY_DELAY_DAYS) || off < lo) continue;
-    const next = all.some((n) => n && n !== l && n.sc === l.sc && !n.visit && iso(n.on) && iso(n.on) > iso(l.on) && iso(n.on) <= addDays(off, SURVEY_TRANSFER_DAYS)
+    const nextLeg = succ.some((n) => n && n !== l && n.sc === l.sc && !n.visit && iso(n.on) && iso(n.on) > iso(l.on) && iso(n.on) <= addDays(off, SURVEY_TRANSFER_DAYS)
       && !(iso(n.off) && iso(n.off) <= off));   // a leg that ends before this one does is no successor
-    if (next) continue;
+    if (nextLeg) continue;
+    const stillAboard = all.some((n) => n && n !== l && n.sc === l.sc && !n.visit && n.is_current && n.ours !== false && iso(n.on) && overlaps(n, l));
+    if (stillAboard) continue;
+    cand.push(l);
+  }
+  const better = (a, b) => ((a.source === "counter") !== (b.source === "counter") ? b.source === "counter" : iso(a.on) !== iso(b.on) ? iso(a.on) < iso(b.on) : cand.indexOf(a) < cand.indexOf(b));
+  const seen = new Set(), out = [];
+  for (const l of cand) {
+    if (cand.some((o) => o !== l && o.sc === l.sc && overlaps(o, l) && better(o, l))) continue;
     const k = l.sc + "|" + iso(l.on);
     if (seen.has(k)) continue;
     seen.add(k);

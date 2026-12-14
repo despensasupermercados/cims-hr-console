@@ -484,7 +484,9 @@ export function keptLegs({ kept, registry, edits, vessels, visits, trainers } = 
   // Voyager embark 14 -> 16 Apr between files, both rows were kept and later closed, and both were drawn — the survey asked
   // him twice. Of two rows for the same crew and hull with embarks within ABSORB_DAYS, the copy the later file carried stands
   // (closed later; a tie: the one with TDG's debark, then the later embark).
-  const rank = (k) => [String(k.closed_run_at || ""), dayOf(k.debarked_at) ? 1 : 0, dayOf(k.embarked_at) || ""];
+  // A copy the latest file still carries (no closed_run_at) is the NEWEST, never the oldest (bug hunt 14 Dec 2026: a stale
+  // closed copy without a debark beat the open copy with TDG's debark — contract_count.rankOf already read open as "~").
+  const rank = (k) => [String(k.closed_run_at || "~"), dayOf(k.debarked_at) ? 1 : 0, dayOf(k.embarked_at) || ""];
   const newer = (a, b) => { const x = rank(a), y = rank(b); for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] > y[i]; return false; };
   const all = (kept || []).filter((k) => k && k.sc && dayOf(k.embarked_at) && k.vessel);
   const superseded = (k) => all.some((o) => o !== k && o.sc === k.sc && shipKey(o.vessel) === shipKey(k.vessel)
@@ -497,9 +499,14 @@ export function keptLegs({ kept, registry, edits, vessels, visits, trainers } = 
     const key = shipKey(ship);
     if ((registry || []).some((r) => r && r.sc === k.sc && shipKey(r.ship) === key && redated(r.on, on))) continue;
     let off = dayOf(k.debarked_at), offSource = "tdg", offAt = dayOf(k.closed_run_at);
+    // the other copies of this contract TDG re-dated (same crew, same hull, REDATE_DAYS): never its next contract, and Rita's
+    // typed sign-off may be filed under any of their embarks (bug hunt 14 Dec 2026)
+    const copies = all.filter((o) => o !== k && o.sc === k.sc && shipKey(o.vessel) === shipKey(k.vessel) && redated(dayOf(o.embarked_at), on));
+    const embarks = [on].concat(copies.map((o) => dayOf(o.embarked_at)));
     if (!off || off < on) {
-      const e = (edits || []).filter((x) => x && x.sc === k.sc && x.on_key && near(x.on_key, on) && dayOf(x.sign_off) && dayOf(x.sign_off) >= on)
-        .sort((a, b) => Math.abs(daysApart(a.on_key, on)) - Math.abs(daysApart(b.on_key, on)))[0];
+      const gap = (x) => Math.min(...embarks.map((d) => Math.abs(daysApart(x.on_key, d))));
+      const e = (edits || []).filter((x) => x && x.sc === k.sc && x.on_key && embarks.some((d) => near(x.on_key, d)) && dayOf(x.sign_off) && dayOf(x.sign_off) >= on)
+        .sort((a, b) => gap(a) - gap(b))[0];
       if (e) { off = dayOf(e.sign_off); offSource = "rita"; offAt = String(e.updated_at || "").slice(0, 10) || null; }
       else { off = dayOf(k.closed_run_at); offSource = "file"; }
     }
@@ -508,7 +515,7 @@ export function keptLegs({ kept, registry, edits, vessels, visits, trainers } = 
     // contracts and the Score Card scored the first leg alone. A sign-off only the file's date gives ends the day before the
     // crew's next embark on any hull, when that embark is earlier (TDG's own date, like the cross-over).
     if (offSource === "file") {
-      const nexts = [].concat((registry || []).filter((r) => r && r.sc === k.sc && !r.visit).map((r) => dayOf(r.on)), all.filter((o) => o !== k && o.sc === k.sc).map((o) => dayOf(o.embarked_at)))
+      const nexts = [].concat((registry || []).filter((r) => r && r.sc === k.sc && !r.visit).map((r) => dayOf(r.on)), all.filter((o) => o !== k && o.sc === k.sc && !copies.includes(o)).map((o) => dayOf(o.embarked_at)))
         .filter((d) => d && d > on).sort();
       if (nexts[0] && nexts[0] <= off) off = addDaysIso(nexts[0], -1);
     }
