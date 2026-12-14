@@ -4151,8 +4151,16 @@ async function apiBonusCommit(request, env, session) {
     writes.push(env.DB.prepare("INSERT INTO assignment (id,contract_id,vessel_name,is_transfer,sign_on,actual_sign_off,end_reason,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)")
       .bind("as_" + crypto.randomUUID(), cid, ships[i], i > 0 ? 1 : 0, b.spanStart, b.spanEnd, endReason, now, now));
   }
-  writes.push(env.DB.prepare("INSERT INTO bonus_outcome (id,contract_id,contract_group_id,crew_id,policy_version,scorecard_json,score_pct,gate,gate_note,count_before,count_after,pay_usd,span_start,span_end,ships_json,committed_by,committed_at,evidence_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-    .bind(oid, cid, groupId, cr.id, POLICY_VERSION, JSON.stringify(r.breakdown), r.score, r.gate, (b.gateNote || "").trim() || null, r.count, r.nextCount, r.pay, b.spanStart, b.spanEnd, JSON.stringify(ships), (session && session.email) || "system", now, evidence));
+  // TWO COMMITS AT ONCE (bug hunt 14 Dec 2026, MONEY §1): the overlap and count checks above read first and the batch writes
+  // after the slow evidence read, so Miguel and Rita committing one crew together (spans a day apart, or two contracts) both
+  // wrote — one contract paid twice, or two outcomes stepping N -> N+1. The outcome row now carries the check: unless no
+  // other primary outcome overlaps this span AND the latest count is still the one this outcome steps from, contract_id is
+  // NULL, the NOT NULL constraint fails and the whole batch (contract, legs, outcome) rolls back.
+  const baseOr0 = baseline == null ? 0 : baseline;
+  writes.push(env.DB.prepare("INSERT INTO bonus_outcome (id,contract_id,contract_group_id,crew_id,policy_version,scorecard_json,score_pct,gate,gate_note,count_before,count_after,pay_usd,span_start,span_end,ships_json,committed_by,committed_at,evidence_json) "
+    + "SELECT ?, CASE WHEN NOT EXISTS (SELECT 1 FROM bonus_outcome o WHERE o.crew_id=? AND o.corrects_id IS NULL AND o.span_start<=? AND o.span_end>=?) "
+    + "AND COALESCE((SELECT o2.count_after FROM bonus_outcome o2 WHERE o2.crew_id=? ORDER BY o2.committed_at DESC LIMIT 1), ?) = ? THEN ? END, ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?")
+    .bind(oid, cr.id, b.spanEnd, b.spanStart, cr.id, baseOr0, r.count, cid, groupId, cr.id, POLICY_VERSION, JSON.stringify(r.breakdown), r.score, r.gate, (b.gateNote || "").trim() || null, r.count, r.nextCount, r.pay, b.spanStart, b.spanEnd, JSON.stringify(ships), (session && session.email) || "system", now, evidence));
   try {
     await env.DB.batch(writes);
   } catch (e) {
@@ -4162,6 +4170,11 @@ async function apiBonusCommit(request, env, session) {
     const ex = await env.DB.prepare("SELECT contract_group_id, score_pct, gate, pay_usd, count_before, count_after, ships_json, policy_version, committed_at FROM bonus_outcome WHERE crew_id=? AND span_start=? AND span_end=?").bind(cr.id, b.spanStart, b.spanEnd).first();
     if (ex) return json({ ok: true, duplicate: true, group: ex.contract_group_id, ships: JSON.parse(ex.ships_json || "[]"), policy: ex.policy_version, committed_at: ex.committed_at,
       result: { score: ex.score_pct, gate: ex.gate, pay: ex.pay_usd, count: ex.count_before, nextCount: ex.count_after, rung: ladderValue(ex.count_after) } });
+    // the outcome's own check refused it: another commit landed first — say which, in the commit rules' words
+    if (/NOT NULL/i.test(String((e && e.message) || e))) {
+      const again = await env.DB.prepare("SELECT span_start, span_end FROM bonus_outcome WHERE crew_id=?").bind(cr.id).all();
+      return json(commitBlock(HIST, cr.agency_id, TODAY(), again.results || [], b.spanStart, b.spanEnd, { pendingAudits: pendAud.results || [] }) || { error: "count_changed" }, 409);
+    }
     throw e;
   }
   await logActivity(env, (session && session.email), "commit_outcome", groupId + " pay=" + r.pay + " gate=" + (r.gate || "none"));
@@ -4259,12 +4272,15 @@ async function apiFeedbackCrew(env, url) {
   const on = String(url.searchParams.get("on") || "").slice(0, 10);
   const reqs = await env.DB.prepare("SELECT role, status, requested_at FROM feedback_request2 WHERE crew_id=?").bind(cr.id).all();
   const [resp, prev] = await Promise.all([
-    env.DB.prepare("SELECT role, answers_json, submitted_at FROM feedback_response2 WHERE crew_id=? AND superseded_at IS NULL").bind(cr.id).all(),
+    env.DB.prepare("SELECT p.role, p.answers_json, p.submitted_at, q.requested_at FROM feedback_response2 p LEFT JOIN feedback_request2 q ON q.id = p.request_id WHERE p.crew_id=? AND p.superseded_at IS NULL").bind(cr.id).all(),
     env.DB.prepare("SELECT role, answers_json, submitted_at, superseded_at FROM feedback_response2 WHERE crew_id=? AND superseded_at IS NOT NULL ORDER BY submitted_at DESC LIMIT 30").bind(cr.id).all(),
   ]);
   const answers = {}, earlier = [];
   for (const r of resp.results) {
     if (on && r.submitted_at && String(r.submitted_at).slice(0, 10) < on) { earlier.push({ role: r.role, submitted_at: r.submitted_at, superseded_at: null, why: "before_sign_on", answers: JSON.parse(r.answers_json || "{}") }); continue; }
+    // ...and an answer to a window opened before it, the automatic read's rule (score_auto.js, 8 Dec 2026): the card kept the
+    // previous contract's pre-fill whenever the automatic read failed (bug hunt 14 Dec 2026)
+    if (on && r.requested_at && String(r.requested_at).slice(0, 10) < on) { earlier.push({ role: r.role, submitted_at: r.submitted_at, superseded_at: null, why: "before_sign_on", window: String(r.requested_at).slice(0, 10), answers: JSON.parse(r.answers_json || "{}") }); continue; }
     answers[r.role] = JSON.parse(r.answers_json);
   }
   const previous = earlier.concat((prev.results || []).map((r) => ({ role: r.role, submitted_at: r.submitted_at, superseded_at: r.superseded_at, why: "superseded", answers: JSON.parse(r.answers_json || "{}") })));
@@ -4293,7 +4309,11 @@ async function apiFeedbackScore(request, env, session) {
   await env.DB.prepare("UPDATE feedback_response2 SET superseded_at=? WHERE request_id=? AND superseded_at IS NULL").bind(now, rid).run(); // the earlier answer is kept
   await env.DB.prepare("INSERT INTO feedback_response2 (id,request_id,crew_id,role,answers_json,submitted_at) VALUES (?,?,?,?,?,?)")
     .bind("fp_" + crypto.randomUUID(), rid, cr.id, role, JSON.stringify(b.answers || {}), now).run();
-  await env.DB.prepare("UPDATE feedback_request2 SET status=? WHERE id=?").bind(naDexter ? "na" : "answered", rid).run();
+  // AN IN-APP ANSWER OPENS ITS OWN WINDOW (bug hunt 14 Dec 2026, MONEY §1): the row for this crew + role is reused and its
+  // requested_at stayed the date of the FIRST window ever opened, so the 8 Dec rule ("an answer to a window opened before this
+  // contract's sign-on is the previous contract's") threw every later in-app answer away — Ray's clean answer pre-filled 0
+  // ($675 -> $0 at count 3) and his "failed inventory audit: Yes" unticked the gate.
+  await env.DB.prepare("UPDATE feedback_request2 SET status=?, requested_at=? WHERE id=?").bind(naDexter ? "na" : "answered", now, rid).run();
   await logActivity(env, session && session.email, "feedback_score", cr.agency_id + " " + role);
   // The writes above must stay in order; the two read-backs below are independent -> one wave.
   const [respRes, reqsRes] = await Promise.all([
@@ -10662,6 +10682,8 @@ function scBlockMsg(e){
   if(e.error==='handover_open')return 'The HON handover can still be signed until 10 days after the sign-off ('+fmtDateS(e.off)+'). The bonus is committed from '+fmtDateS(e.from)+'.';
   if(e.error==='audit_pending')return 'An audit was requested in this contract'+(sh?' on '+sh:'')+' ('+fmtDateS(e.on)+') and is not graded yet. The bonus is committed once Dexter files it.';
   if(e.error==='audits_unread')return 'The audits could not be read just now. Try again in a minute.';
+  if(e.error==='two_contracts')return 'These dates cover two contracts ('+sh+'), '+fmtDateS(e.on)+' to '+fmtDateS(e.off)+'. One outcome per contract — score each on its own.';
+  if(e.error==='count_changed')return 'Another bonus for this crew was committed a moment ago. Reopen the Score Card to read the new count.';
   return '';
 }
 async function openScore(id){

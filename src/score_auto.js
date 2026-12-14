@@ -306,6 +306,10 @@ export async function gatherAuto(env, { sc, ship, signOn, signOff, crewName, tod
   }
   const mono = monoShare(clickRows, keys);
   const res = autoScore({ signOn: on, signOff: offIn, today: now, answers, rayAt, misses: vm, handover, audits: aud, flags, mono: mono ? { pct: mono.pct } : null, count });
+  // A CLICKS READ THAT FAILED IS NOT "NO CLICK DATA" (bug hunt 14 Dec 2026, MONEY §1): it pre-filled mono at full points beside
+  // "could not be read" — the 16 Oct rule for the Parts Portal and HON (a failed read is never read as nothing wrong). No
+  // value comes back: the slider stays where the user left it (0 on a new card), the note below says it was not checked.
+  if (failed.clicks && res && res.sliders) { delete res.sliders.sMono; res.evidence = (res.evidence || []).filter((e) => e.factor !== "sMono"); }
   const notes = [];
   for (const m of notMine) {
     const head = "Vessel-side miss " + m.ref + " · " + day(m.at) + " · " + (m.ship || "") + " · placed by " + m.by;

@@ -2078,7 +2078,15 @@ Seven readers, every finding reproduced on the old code first. Pinned by `test/b
 - **The profile's "TDG's two files disagree"** also reads a Counter contract on ANOTHER ship for the same sign-on (within
   7 days): Osorio (Legend / Freedom), Calayag (Radiance / Navigator), Tuazon (Jewel / Explorer) — each statement counts the
   days twice. Said only; folding across ships is Miguel's call.
-- **Left for Miguel (money, §1)**: the Score Card findings of the same hunt, a draft pull request — see below once merged.
+- **The Score Card's findings — MONEY (§1): Miguel's merge** (pinned by `test/bughunt_1214_money.test.js`; `bonus_outcome`
+  held 0 rows that day): (1) **an in-app answer opens its own window** (`apiFeedbackScore` re-stamps `requested_at`: the
+  reused row kept the first window's date and the 8 Dec rule threw every later in-app answer away — $675 -> $0 at count 3,
+  Ray's failed-audit "Yes" unticked the gate), and `/api/feedback/crew` applies the same window rule; (2) **a clicks read
+  that failed pre-fills no mono points** ("not checked", never "no click data: full points"); (3) **the HON window and a
+  pending audit read the contract** (`reach`), not the typed sign-off, and **one outcome never covers two contracts one after
+  the other** (`two_contracts`; two that overlap are TDG's two files on one contract, as Radiance); (4) **two commits at once**:
+  the outcome row carries its own overlap + count check (`INSERT … SELECT`, contract_id NULL on a refusal, the batch rolls
+  back whole, the page says `count_changed` or the commit rule).
 
 ## 12. Performance invariants (2026-07-17 round-trip fix — don't regress these)
 The D1 data is tiny and sub-millisecond; console latency is Worker->D1 ROUND TRIPS. Pinned by
