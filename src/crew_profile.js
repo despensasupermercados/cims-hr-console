@@ -211,7 +211,7 @@ export function buildCrewProfile(input) {
     const review = sbmReq.filter((q) => (iso(q.contract_signoff) && off && near(q.contract_signoff, off)) || (iso(q.contract_signon) && near(q.contract_signon, l.on)))
       .sort((a, b) => String(b.sent_at || b.created_at).localeCompare(String(a.sent_at || a.created_at)))[0];
     return {
-      n: i + 1, ship: l.ship, brand: l.brand || null, on: l.on, off, current: !!l.is_current, src, offSource, visit,
+      n: i + 1, ship: l.ship, transferFrom: l.transferFrom || null, fileShip: l.fileShip || null, brand: l.brand || null, on: l.on, off, current: !!l.is_current, src, offSource, visit,
       held: !!l.heldByFile, confirmed: !!l.offConfirmed, reliever: l.reliever || null,
       embark: (e && e.embark) || l.embark || null, disembark: (e && e.disembark) || l.disembark || null,
       planned, earlyDays: earlyBy != null && earlyBy > EARLY_DAYS ? earlyBy : 0,
@@ -385,7 +385,8 @@ export function statementContracts(legs, sc, today) {
     const actual = off && !projected && off <= t;
     const end = l.is_current ? t : (off && off < t ? off : t);
     if (l.on <= end) seaDays += daysBetween(l.on, end);
-    const row = { seq: i + 1, ship: l.ship, on: l.on, act: actual ? off : null, proj: actual ? null : off || null };
+    // a transfer inside the contract prints both ships, the first one first (14 Dec 2026: Tuazon, Explorer then Jewel)
+    const row = { seq: i + 1, ship: l.transferFrom ? l.transferFrom + ", " + l.ship : l.ship, on: l.on, act: actual ? off : null, proj: actual ? null : off || null };
     if (l.embark || l.disembark) Object.assign(row, { from: l.embark || null, to: l.disembark || null }); // the route, for the PDF (13 Oct 2026)
     return row;
   });

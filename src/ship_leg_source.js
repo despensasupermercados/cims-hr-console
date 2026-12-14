@@ -497,7 +497,8 @@ export function keptLegs({ kept, registry, edits, vessels, visits, trainers } = 
     if (superseded(k)) continue;
     const ship = canonShipWith(k.vessel, SHIP_KEYS) || String(k.vessel).trim();
     const key = shipKey(ship);
-    if ((registry || []).some((r) => r && r.sc === k.sc && shipKey(r.ship) === key && redated(r.on, on))) continue;
+    // ...the file's own leg, under its ship or under the file's word for it (`fileShip`: home, the next planned ship, 14 Dec 2026)
+    if ((registry || []).some((r) => r && r.sc === k.sc && (shipKey(r.ship) === key || (r.fileShip && shipKey(r.fileShip) === key)) && redated(r.on, on))) continue;
     let off = dayOf(k.debarked_at), offSource = "tdg", offAt = dayOf(k.closed_run_at);
     // the other copies of this contract TDG re-dated (same crew, same hull, REDATE_DAYS): never its next contract, and Rita's
     // typed sign-off may be filed under any of their embarks (bug hunt 14 Dec 2026)
@@ -571,7 +572,7 @@ export function legsFromRegistry({ rows, edits, counter, open, vessels, today, t
     // marked a visit, or a trip of the shoreside team.
     if (isVisit(vmap, r.sc, on, { agency_id: r.sc, first_name: r.first_name, last_name: r.last_name, trainer: tset.has(r.sc) })) base.visit = true;
     if (status === "On board") current.push({ ...base, key, tdgOff: off && off >= on ? off : null });
-    else if ((status === "On Vacation" || status === "Inactive" || status === "Reserved" || status === "Not for Rehire") && off && off >= on) ended.push({ ...base, off, is_current: false, offSource: "tdg", offAt: dayOf(r.run_at) });
+    else if ((status === "On Vacation" || status === "Inactive" || status === "Reserved" || status === "Not for Rehire") && off && off >= on) ended.push({ ...base, off, is_current: false, offSource: "tdg", offAt: dayOf(r.run_at), ashore: true });
   }
   const out = [];
   for (const L of current) {
@@ -663,6 +664,36 @@ export function legsFromRegistry({ rows, edits, counter, open, vessels, today, t
   return out;
 }
 
+// ONE START DATE, TWO SHIPS, ONE CONTRACT (Miguel, 14 Dec 2026: "One contract", on Rita's answers of the same day). TDG's file
+// keeps ONE row per crew: the contract's embark (and debark), and in the vessel column the ship the crew is on NOW — or, once
+// home, the NEXT ship planned for them. So a Contract Counter contract with the same sign-on (within ABSORB_DAYS) on ANOTHER
+// ship is the same contract, and every statement counted its days twice:
+//   - the file has them HOME (On Vacation / Reserved / Inactive / Not for Rehire, `ashore`): the file's ship is the next,
+//     planned one; the contract sailed on the Counter's ship (Osorio: Freedom from 8 Dec 2025, the file says Legend — he did
+//     not pass the medical for it; Calayag: Navigator from 2 Feb 2026, the file says Radiance — she resigned on vacation).
+//     The leg takes the Counter's ship, keeps TDG's dates, and remembers the file's word (`fileShip`);
+//   - the file has them ABOARD: a transfer inside the contract (Tuazon: Explorer from 6 Jun 2026, moved to Jewel). The leg
+//     stays the file's, the Counter's ship rides on it as the contract's first ship (`transferFrom`).
+// The Counter contract is dropped either way. Pure; the registry legs are copied, never changed in place.
+export function sameStartOtherShip(registry, counterLegs) {
+  const reg = (registry || []).map((r) => (r ? { ...r } : r));
+  const C = counterLegs || [], used = new Set();
+  const near = (a, b) => { const g = daysApart(a, b); return g != null && Math.abs(g) <= ABSORB_DAYS; };
+  for (const r of reg) {
+    if (!r || r.source !== "registry" || r.visit || !r.sc || !r.on || !r.ship) continue;
+    const k = shipKey(r.ship);
+    const i = C.findIndex((h, j) => h && !used.has(j) && h.sc === r.sc && h.ship && shipKey(h.ship) !== k && near(h.on, r.on)
+      // a Counter contract the file also carries on its own hull is folded the usual way (foldCounterHistory)
+      && !reg.some((o) => o && o !== r && o.sc === r.sc && shipKey(o.ship) === shipKey(h.ship) && near(o.on, h.on)));
+    if (i < 0) continue;
+    used.add(i);
+    const h = C[i];
+    if (r.ashore) { r.fileShip = r.ship; r.ship = h.ship; if (h.brand) r.brand = h.brand; }
+    else r.transferFrom = h.ship;
+  }
+  return { registry: reg, counter: C.filter((_, j) => !used.has(j)) };
+}
+
 // PURE. The Counter is history once the file dates a crew: its legs go non-current, and a Counter
 // contract the file itself carries (same crew, same hull, sign-on within ABSORB_DAYS of the embark) is
 // dropped — the file's dates stand. A crew the file gives no dates for keeps their Counter legs as they
@@ -709,13 +740,16 @@ async function boardLegsFromDbUncached(env, today) {
   // ONE PERSON, ONE SHIP for the relief cards too (16 Nov 2026 review): a card the rule rejects — its crew still under a dated
   // contract on another hull past its sign-on — must not date the printer's sign-off or name the reliever either, or the
   // hull's printer is drawn "Contract completed" and the ship empty. A second pass without those cards.
-  let registry = legsFromRegistry({ rows, edits, counter, open, vessels, today, turnarounds, visits, trainers });
-  const firstHistory = foldCounterHistory(applyRecordedSignoffs(legs, recMap, today), registry);
+  const counterLegs = applyRecordedSignoffs(legs, recMap, today);
+  // one start date, two ships, one contract (14 Dec 2026): the file's leg takes the Counter's ship or its first ship
+  let ss = sameStartOtherShip(legsFromRegistry({ rows, edits, counter, open, vessels, today, turnarounds, visits, trainers }), counterLegs);
+  let registry = ss.registry;
+  const firstHistory = foldCounterHistory(ss.counter, registry);
   const openOk = dropOverlappedCards(open, registry.concat(firstHistory));
-  if (openOk.length !== (open || []).length) registry = legsFromRegistry({ rows, edits, counter, open: openOk, vessels, today, turnarounds, visits, trainers });
+  if (openOk.length !== (open || []).length) { ss = sameStartOtherShip(legsFromRegistry({ rows, edits, counter, open: openOk, vessels, today, turnarounds, visits, trainers }), counterLegs); registry = ss.registry; }
   const keptH = keptLegs({ kept, registry, edits, vessels, visits, trainers });
   // a Counter contract the kept record also carries (same crew, same hull, within ABSORB_DAYS) is folded like one the file has
-  const history = foldCounterHistory(applyRecordedSignoffs(legs, recMap, today), registry.concat(keptH)).concat(keptH);
+  const history = foldCounterHistory(ss.counter, registry.concat(keptH)).concat(keptH);
   // THE SCHEDULE CARRIES WHAT THE BOARD SHOWS (27 Oct 2026 review). A card the latest TDG file contradicts — a file dated
   // after its sign-on has the crew aboard another hull or ashore — is off the board (§11) but used to stay a CURRENT leg
   // here, so the statement, the profile, the Score Card's contracts and whose-miss rule, the bench and the crew page's

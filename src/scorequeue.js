@@ -41,8 +41,8 @@ export function scoreContracts(legs, sc) {
     const gap = cur && cur.off ? dayDiff(cur.off, h.on) : null;
     if (cur && !cur.current && gap != null && gap >= 0 && gap <= GAP_DAYS) {
       cur.legs.push(h); cur.off = h.off || null; cur.current = !!h.is_current; cur.held = cur.held || !!h.heldByFile;
-      if (h.ship && !cur.ships.includes(h.ship)) cur.ships.push(h.ship);
-    } else out.push({ sc, on: h.on, off: h.off || null, ships: h.ship ? [h.ship] : [], current: !!h.is_current, held: !!h.heldByFile, legs: [h] });
+      for (const s of shipsOf(h)) if (!cur.ships.includes(s)) cur.ships.push(s);
+    } else out.push({ sc, on: h.on, off: h.off || null, ships: shipsOf(h), current: !!h.is_current, held: !!h.heldByFile, legs: [h] });
   }
   return out;
 }
@@ -50,6 +50,8 @@ export function scoreContracts(legs, sc) {
 // ENDED one with no date (a Contract Counter row uploaded without a projected sign-off, served as history — 11 rows on
 // 16 Oct 2026) was read as running to "9999": it overlapped every later date, so after the crew's first outcome every
 // later contract was refused as already_scored. With no date on record it covers its sign-on day and nothing after.
+// a leg's ships: a transfer inside the contract carries its first ship (`transferFrom`, Tuazon: Explorer then Jewel — 14 Dec 2026)
+const shipsOf = (h) => [h.transferFrom, h.ship].filter((x, i, a) => x && a.indexOf(x) === i);
 const endOf = (c) => c.off || (c.current || c.is_current ? "9999" : c.on);
 const covered = (c, outcomes) => (outcomes || []).some((o) => o && o.span_start && o.span_end && c.on <= o.span_end && endOf(c) >= o.span_start);
 // Ended: TDG's word, Rita's or a card's sign-off that has passed — never a contract still current (held by TDG's On board,

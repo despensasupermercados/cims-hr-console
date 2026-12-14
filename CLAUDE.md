@@ -2087,6 +2087,20 @@ Seven readers, every finding reproduced on the old code first. Pinned by `test/b
   the other** (`two_contracts`; two that overlap are TDG's two files on one contract, as Radiance); (4) **two commits at once**:
   the outcome row carries its own overlap + count check (`INSERT … SELECT`, contract_id NULL on a refusal, the batch rolls
   back whole, the page says `count_changed` or the commit rule).
+- **ONE START DATE, TWO SHIPS, ONE CONTRACT** (Miguel, 14 Dec 2026, "One contract", after Rita confirmed the three cases).
+  TDG's file keeps one row per crew, and a crew ashore carries the NEXT ship planned for him on it beside the dates of the
+  contract he finished. So Osorio read Legend (his next ship; he failed the medical) beside his Freedom contract's dates,
+  Calayag Radiance (next; she resigned on vacation) beside Navigator's, and each statement counted the days twice (the
+  Counter's leg on the real ship + the file's leg on the wrong one). Tuazon embarked Explorer 6 Jun 2026 and was moved to
+  Jewel; the file has her On board Jewel from 6 Jun. `sameStartOtherShip(registry, counterLegs)` (`ship_leg_source.js`,
+  pure, run in `boardLegsFromDbUncached` before the Counter is folded): a file leg and a Contract Counter leg of the same
+  crew on DIFFERENT ships whose sign-ons are within `ABSORB_DAYS` are ONE contract, the Counter leg is dropped and: the
+  crew is ASHORE (the file's dates are the ended contract) → the contract is on the Counter's ship (`fileShip` keeps the
+  file's word); the crew is ABOARD → a transfer on the file's ship with `transferFrom` = the Counter's ship (the Score Card
+  reads "Explorer, Jewel", the statement one row "Explorer, Jewel"). Not when a file leg already sits on the Counter's
+  hull, never a visit, never a different start date. TDG's dates are never moved; Rita's typed Jewel sign-on (28 Aug) is
+  not read as the transfer day. On the 14 Dec 2026 production rows these three crew change and nobody else (103 compared).
+  Pinned by `test/same_start_ships.test.js`.
 
 ## 12. Performance invariants (2026-07-17 round-trip fix — don't regress these)
 The D1 data is tiny and sub-millisecond; console latency is Worker->D1 ROUND TRIPS. Pinned by

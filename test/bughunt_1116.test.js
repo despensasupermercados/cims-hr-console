@@ -224,7 +224,7 @@ test("schedule: one person one ship counts a running contract the Contract Count
   const counterSeat = { sc: "SC-I", ship: "Xcel", on: "2026-04-26", off: "2027-02-10", offSource: "rita", is_current: true, source: "counter" };
   assert.deepEqual(src.cardOverlapsSeat({ sc: "SC-I", ship: "Millennium", sign_on: "2027-01-24" }, [counterSeat]), { ship: "Xcel", off: "2027-02-10", offSource: "rita" });
   const s = readFileSync(new URL("../src/ship_leg_source.js", import.meta.url), "utf-8");
-  assert.match(s, /const openOk = dropOverlappedCards\(open, registry\.concat\(firstHistory\)\);\n  if \(openOk\.length !== \(open \|\| \[\]\)\.length\) registry = legsFromRegistry\(\{ rows, edits, counter, open: openOk,/);
+  assert.match(s, /const openOk = dropOverlappedCards\(open, registry\.concat\(firstHistory\)\);\n  if \(openOk\.length !== \(open \|\| \[\]\)\.length\) (?:\{ ss = sameStartOtherShip\()?(?:registry = )?legsFromRegistry\(\{ rows, edits, counter, open: openOk,/); // the second pass, through the same-start rule since 14 Dec 2026
 });
 
 test("board: Rita's card for the hull TDG earmarks her for is never the running contract that seats her 'ABOARD · TDG REGISTRY'", () => {
