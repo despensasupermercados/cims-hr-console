@@ -118,12 +118,20 @@ export function commitBlock(legs, sc, today, outcomes, spanStart, spanEnd, opts 
   const latest = (outcomes || []).filter((o) => o && o.span_start).sort((a, b) => (a.span_start < b.span_start ? 1 : -1))[0];
   if (latest && spanEnd < latest.span_start) return { error: "out_of_order", on: latest.span_start, off: latest.span_end };
   if (spanEnd > today) return { error: "not_ended", off: spanEnd };
+  // THE WAITS READ THE CONTRACT, NOT THE TYPED DATES (bug hunt 14 Dec 2026, MONEY §1): a span typed to end before the
+  // contract did dodged handover_open and audit_pending (Edge, 1 Jul – 30 Nov, typed to 20 Nov) — `reach` is the typed span
+  // widened to the contract(s) it touches (a running one is refused below as still_aboard, whatever was typed).
+  const known = /^9999/.test(reach.off) ? spanEnd : reach.off;
   const all = (legs || []).filter((h) => h && h.ours && h.sc === sc && ISO.test(h.on || ""));
   const hits = all.filter((h) => h.on <= spanEnd && endOf(h) >= spanStart);
   if (hits.length && hits.every((h) => h.visit)) return { error: "visit" };
   // the board knows this crew's contracts and the dates are none of them; a crew the board knows nothing of is left to the
   // commit's own checks, as before
   if (C.length && !mine.length) return { error: "no_contract" };
+  // ONE OUTCOME, ONE CONTRACT (17 Oct 2026): a span across two contracts one after the other stepped the count once for both
+  // (bug hunt 14 Dec 2026). Two that OVERLAP are TDG's two files on one contract (Radiance, §11d): one outcome, as before.
+  const apart = mine.find((a, i) => mine.some((b, j) => j > i && (endOf(a) < b.on || endOf(b) < a.on)));
+  if (apart) return { error: "two_contracts", on: mine[0].on, off: endOf(mine[mine.length - 1]), ship: mine.map((c) => c.ships.join(", ")).join(" · ") };
   const held = mine.find((c) => c.held);
   if (held) return { error: "held_by_tdg", on: held.on, off: held.off, ship: held.ships.join(", ") };
   const running = mine.find((c) => c.current);
@@ -132,11 +140,12 @@ export function commitBlock(legs, sc, today, outcomes, spanStart, spanEnd, opts 
   if (part) return { error: "transfer_partial", on: part.on, off: part.off, ship: part.ships.join(", ") };
   const older = C.find((c) => endedBy(c, today) && c.off < spanStart && !mine.includes(c) && !covered(c, outcomes) && dayDiff(c.off, today) <= SCORE_RECENT_DAYS);
   if (older) return { error: "older_first", on: older.on, off: older.off, ship: older.ships.join(", ") };
-  if (spanEnd >= HANDOVER_FROM && dayDiff(spanEnd, today) <= HANDOVER_WAIT_DAYS) {
-    const from = new Date(Date.parse(spanEnd + "T00:00:00Z") + (HANDOVER_WAIT_DAYS + 1) * 864e5).toISOString().slice(0, 10);
-    return { error: "handover_open", off: spanEnd, from };
+  const cEnd = known, cOn = reach.on;
+  if (cEnd >= HANDOVER_FROM && dayDiff(cEnd, today) <= HANDOVER_WAIT_DAYS) {
+    const from = new Date(Date.parse(cEnd + "T00:00:00Z") + (HANDOVER_WAIT_DAYS + 1) * 864e5).toISOString().slice(0, 10);
+    return { error: "handover_open", off: cEnd, from };
   }
-  const pend = (opts.pendingAudits || []).find((a) => a && a.requested_at && String(a.requested_at).slice(0, 10) >= spanStart && String(a.requested_at).slice(0, 10) <= spanEnd);
+  const pend = (opts.pendingAudits || []).find((a) => a && a.requested_at && String(a.requested_at).slice(0, 10) >= cOn && String(a.requested_at).slice(0, 10) <= cEnd);
   if (pend) return { error: "audit_pending", on: String(pend.requested_at).slice(0, 10), ship: pend.ship || "" };
   return null;
 }

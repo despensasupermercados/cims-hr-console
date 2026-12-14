@@ -28,7 +28,7 @@ test("the commit writes POLICY_VERSION and the server's own read of the systems,
   const fn = w.slice(w.indexOf("async function apiBonusCommit("), w.indexOf("/* ----------------------- feedback windows"));
   assert.match(fn, /await ensureBonusV2\(env\)/);
   assert.match(fn, /const evidence = await commitEvidence\(env, cr, b, ships\)/);
-  assert.match(fn, /committed_at,evidence_json\) VALUES/);
+  assert.match(fn, /committed_at,evidence_json\) (VALUES|"\s*\n\s*\+ "SELECT)/); // the outcome carries its own check since 14 Dec 2026 (INSERT … SELECT)
   assert.match(fn, /cr\.id, POLICY_VERSION, JSON\.stringify\(r\.breakdown\)/);
   assert.doesNotMatch(fn, /cr\.id, 1, JSON\.stringify/);
   const ce = w.slice(w.indexOf("async function commitEvidence("), w.indexOf("async function apiBonusCommit("));
