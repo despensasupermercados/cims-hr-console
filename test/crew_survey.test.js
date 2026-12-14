@@ -391,7 +391,7 @@ test("his own answers on his profile and in the internal crew file, never on his
   assert.equal(f.quick, false);
   const file = feedbackFile(P, "2026-10-23");
   const item = file.groups.flatMap((g) => g.items).find((i) => i.kind === "survey");
-  assert.ok(item && item.label === "Crew survey (his own answers)");
+  assert.ok(item && item.label === "Crew survey"); // short enough for the PDF's label column (14 Dec 2026)
   assert.ok(item.lines.some((l) => l.label === "Fix first" && l.text === "Hotel before embarking"));
   const stmt = readFileSync(new URL("../src/statement.js", import.meta.url), "utf8").replace(/\/\/.*$/gm, "");
   assert.ok(!/crew_survey|kind === "survey"/.test(stmt), "the crew's statement never prints his survey");

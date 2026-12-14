@@ -96,7 +96,10 @@ export function handovers(c, { legs, cards, tdgEarmarks, names, sc } = {}) {
   const tdgHas = (who) => (tdgEarmarks || []).some((r) => r && r.agency_id === who && r.vessel && key(r.vessel) === k);
   for (const l of (legs || [])) if (l && l.sc && l.sc !== sc && !l.visit && key(l.ship) === k && iso(l.on) && l.on > c.on)
     after.push({ sc: l.sc, name: nm(l.sc, l.name), on: l.on, off: iso(l.off) || null, src: legSrc(l), ...(legSrc(l) === "card" && tdgHas(l.sc) ? { tdg: true } : {}) });
-  for (const a of (cards || [])) if (a && a.sc && a.sc !== sc && a.ship && key(a.ship) === k && iso(a.sign_on) && a.sign_on > c.on && !after.some((x) => x.sc === a.sc))
+  // a trainer's card that has started is a training visit (the schedule marks its leg visit): never the one who took over (§10i;
+  // bug hunt 14 Dec 2026 — the legs loop skipped it, this loop added it back: "After: Jonathan Alonzo · Took over Nov 3")
+  const visitCards = new Set((legs || []).filter((l) => l && l.visit && l.assignment_id).map((l) => l.assignment_id));
+  for (const a of (cards || [])) if (a && a.sc && a.sc !== sc && !visitCards.has(a.id) && a.ship && key(a.ship) === k && iso(a.sign_on) && a.sign_on > c.on && !after.some((x) => x.sc === a.sc))
     after.push({ sc: a.sc, name: nm(a.sc, a.crew_name), on: iso(a.sign_on), off: iso(a.planned_sign_off) || null, src: "earmark", told: !!a.deployed_at,
       // TDG's file earmarks the same crew for this hull too: "EARMARK · TDG" on the board, so "in TDG" here (13 Oct 2026)
       tdg: tdgHas(a.sc) });
@@ -396,7 +399,7 @@ export function feedbackFile(profile, today) {
   const P = profile || {}, t = iso(today) || new Date().toISOString().slice(0, 10);
   const K = (Array.isArray(P.contracts) ? P.contracts : []).filter((k) => k && iso(k.on));
   const feed = (P.people && Array.isArray(P.people.feed)) ? P.people.feed : [];
-  const KIND = { note: "Note", comment: "Comment", intel: "Field intel", feedback: "Feedback", review: "Shipboard review", audit: "Printshop Ops Audit", survey: "Crew survey (his own answers)" };
+  const KIND = { note: "Note", comment: "Comment", intel: "Field intel", feedback: "Feedback", review: "Shipboard review", audit: "Printshop Ops Audit", survey: "Crew survey" };
   const groupOf = (d) => K.find((k) => d >= k.on && d <= (k.current ? t : (k.off && k.off < t ? k.off : t))) || null; // a running contract (overdue / held) runs to today
   const groups = K.map((k) => ({ key: k.on, contract: { n: k.n, ship: k.ship, on: k.on, off: k.off || null, current: !!k.current, earlyDays: k.earlyDays || 0, earlyText: k.earlyText || "", end: k.end || null }, items: [] }));
   const between = { key: "between", contract: null, items: [] };

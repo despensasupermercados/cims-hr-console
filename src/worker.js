@@ -7554,7 +7554,7 @@ function openRelief(el){if(document.getElementById('reliefovl'))return;var vk=(e
 // The overlay used to be a dark screen with an invisible iframe that only a reliefReady message revealed: a failed
 // /api/relief/board (or a hull not on it) left the console dark until a reload (16 Oct 2026). Esc, the backdrop and a
 // 15-second notice close it; the iframe itself reports a board it cannot open.
-function reliefDismiss(){var o=document.getElementById('reliefovl');if(!o)return;if(o._esc)document.removeEventListener('keydown',o._esc);clearTimeout(o._t);if(o.parentNode)o.parentNode.removeChild(o);}function offSpan(off){if(!off)return null;var td=new Date().toISOString().slice(0,10);off=String(off).slice(0,10);return off<td?{ago:true,t:spanCompact(off,td)}:{ago:false,t:spanCompact(td,off)};}// WHO CAN TAKE THE SEAT (Miguel, 8 Oct 2026, mock-up B "polished, real list" chosen): the empty earmark slot lists the
+function reliefDismiss(){var o=document.getElementById('reliefovl');if(!o)return;if(o._esc)document.removeEventListener('keydown',o._esc);clearTimeout(o._t);if(o.parentNode)o.parentNode.removeChild(o);}function offSpan(off){if(!off)return null;var td=new Date().toISOString().slice(0,10);off=String(off).slice(0,10);return off===td?{ago:false,today:true,t:'today'}:off<td?{ago:true,t:spanCompact(off,td)}:{ago:false,t:spanCompact(td,off)};}// WHO CAN TAKE THE SEAT (Miguel, 8 Oct 2026, mock-up B "polished, real list" chosen): the empty earmark slot lists the
 // nine most rested seafarers for this ship (sec.bench, earmark_bench.js on the server) on a soft yellow card. One tap
 // earmarks them through the same route as a drag (sign-on = the printer's sign-off, +7 months / Azamara 5), with Undo.
 // "+ N more" opens the relief panel, which lists everyone available and keeps the search.
@@ -7625,7 +7625,7 @@ async function fpPick(el){
   if(!confirm('Earmark '+nm+' as the first printer on '+FP_SHIP+'?'))return;
   closeCrewModal();FP_ROWS=null;await createProjection(aid,FP_SHIP);
 }
-function reliefSlot(rb,projs,sec){var _n=((sec&&sec.crew)||[]).length+(projs||[]).length;if(_n>=4)return '';if(!_n&&sec&&sec.from)return '<div class="rcard ghostslot" data-ship="'+escHtml(sec.ship||'')+'" onclick="firstPrinter(this.getAttribute(&quot;data-ship&quot;))" title="Pick the seafarer, or drag one onto this ship"><div class=gp>+</div><div class=gt>First printer</div><div class=gc>IN SERVICE '+escHtml(fmtDateS(sec.from)).toUpperCase()+' · PICK OR DRAG A SEAFARER</div></div>';if(rb&&!rb.printer&&sec&&sec.crew&&sec.crew.length)return nextSlot(rb,sec,_n);if(!rb||!rb.printer)return '';if(rb.reliever&&rb.reliever.aboard){var _eb=benchBox(rb,sec);if(_eb)return _eb;var ra=offSpan(rb.reliever.off_date);var rchip=!ra?'NO OFF DATE':(ra.ago?('OFF '+ra.t.toUpperCase()+' AGO'):('OFF IN '+ra.t.toUpperCase()));return '<div class="rcard ghostslot" data-vk="'+rb.vessel_key+'" data-aid="new" onclick="openRelief(this)" title="Add the earmark after '+escHtml(rb.reliever.crew_name||'')+'"><div class=gp>+</div><div class=gt>Add earmark</div><div class=gc>'+rchip+'</div></div>';}if(rb.reliever&&projs&&projs.some(function(p){return (p.assignment_id&&p.assignment_id===rb.reliever.id)||(p.name&&p.name===rb.reliever.crew_name);}))return nextSlot(rb,sec,_n);var d=rb.days_to_off;var cls=(rb.urgency==='overdue'||rb.urgency==='critical')?' crit':(rb.urgency==='due')?' due':'';var os=offSpan(rb.printer.off_date);var chip=!os?'NO OFF DATE':(os.ago?('OFF '+os.t.toUpperCase()+' AGO'):('OFF IN '+os.t.toUpperCase()));if(rb.reliever){var r=rb.reliever;return '<div class="rcard rlvr" data-vk="'+rb.vessel_key+'" onclick="openRelief(this)" title="reliever"><div class=rnm>'+escHtml(r.crew_name||'')+' <span class=rlab>RELIEVER</span></div><div class=rleg><i class=reldot></i>Signs on'+(r.auto_on?' (follows printer)':'')+'</div><div class=rleg2><i class=ondot></i><b class="pc pc-'+(r.on_conf||'na')+'" title="'+(CONF_T[r.on_conf]||'')+'">'+(r.on_city?niceCity(r.on_city):'TBA')+'</b> ON '+(r.on_date||'TBA')+'</div></div>';}var _eb2=benchBox(rb,sec);if(_eb2)return _eb2;return '<div class="rcard ghostslot'+cls+'" data-vk="'+rb.vessel_key+'" onclick="openRelief(this)" title="Add an earmark for this seat"><div class=gp>+</div><div class=gt>Add earmark</div><div class=gc>'+chip+'</div></div>';}window.addEventListener('message',function(e){if(e&&e.data&&e.data.t==='reliefReady'){var rf=document.getElementById('reliefovl');if(rf){clearTimeout(rf._t);var _if=rf.querySelector('iframe');if(_if)_if.style.opacity='1';}return;}if(e&&e.data&&e.data.t==='reliefClose'){reliefDismiss();if(e.data.error==='board'){try{alert('The relief board could not open this ship. Try again in a moment.');}catch(_){}}if(e.data.changed){try{apiDirty();renderRotation();}catch(_){}}}});function rcDrag(e,el){dragStart(el,el.getAttribute('data-crew'));}
+function reliefSlot(rb,projs,sec){var _n=((sec&&sec.crew)||[]).length+(projs||[]).length;if(_n>=4)return '';if(!_n&&sec&&sec.from)return '<div class="rcard ghostslot" data-ship="'+escHtml(sec.ship||'')+'" onclick="firstPrinter(this.getAttribute(&quot;data-ship&quot;))" title="Pick the seafarer, or drag one onto this ship"><div class=gp>+</div><div class=gt>First printer</div><div class=gc>IN SERVICE '+escHtml(fmtDateS(sec.from)).toUpperCase()+' · PICK OR DRAG A SEAFARER</div></div>';if(rb&&!rb.printer&&sec&&sec.crew&&sec.crew.length)return nextSlot(rb,sec,_n);if(!rb||!rb.printer)return '';if(rb.reliever&&rb.reliever.aboard){var _eb=benchBox(rb,sec);if(_eb)return _eb;var ra=offSpan(rb.reliever.off_date);var rchip=!ra?'NO OFF DATE':ra.today?'OFF TODAY':(ra.ago?('OFF '+ra.t.toUpperCase()+' AGO'):('OFF IN '+ra.t.toUpperCase()));return '<div class="rcard ghostslot" data-vk="'+rb.vessel_key+'" data-aid="new" onclick="openRelief(this)" title="Add the earmark after '+escHtml(rb.reliever.crew_name||'')+'"><div class=gp>+</div><div class=gt>Add earmark</div><div class=gc>'+rchip+'</div></div>';}if(rb.reliever&&projs&&projs.some(function(p){return (p.assignment_id&&p.assignment_id===rb.reliever.id)||(p.name&&p.name===rb.reliever.crew_name);}))return nextSlot(rb,sec,_n);var d=rb.days_to_off;var cls=(rb.urgency==='overdue'||rb.urgency==='critical')?' crit':(rb.urgency==='due')?' due':'';var os=offSpan(rb.printer.off_date);var chip=!os?'NO OFF DATE':os.today?'OFF TODAY':(os.ago?('OFF '+os.t.toUpperCase()+' AGO'):('OFF IN '+os.t.toUpperCase()));if(rb.reliever){var r=rb.reliever;return '<div class="rcard rlvr" data-vk="'+rb.vessel_key+'" onclick="openRelief(this)" title="reliever"><div class=rnm>'+escHtml(r.crew_name||'')+' <span class=rlab>RELIEVER</span></div><div class=rleg><i class=reldot></i>Signs on'+(r.auto_on?' (follows printer)':'')+'</div><div class=rleg2><i class=ondot></i><b class="pc pc-'+(r.on_conf||'na')+'" title="'+(CONF_T[r.on_conf]||'')+'">'+(r.on_city?niceCity(r.on_city):'TBA')+'</b> ON '+(r.on_date||'TBA')+'</div></div>';}var _eb2=benchBox(rb,sec);if(_eb2)return _eb2;return '<div class="rcard ghostslot'+cls+'" data-vk="'+rb.vessel_key+'" onclick="openRelief(this)" title="Add an earmark for this seat"><div class=gp>+</div><div class=gt>Add earmark</div><div class=gc>'+chip+'</div></div>';}window.addEventListener('message',function(e){if(e&&e.data&&e.data.t==='reliefReady'){var rf=document.getElementById('reliefovl');if(rf){clearTimeout(rf._t);var _if=rf.querySelector('iframe');if(_if)_if.style.opacity='1';}return;}if(e&&e.data&&e.data.t==='reliefClose'){reliefDismiss();if(e.data.error==='board'){try{alert('The relief board could not open this ship. Try again in a moment.');}catch(_){}}if(e.data.changed){try{apiDirty();renderRotation();}catch(_){}}}});function rcDrag(e,el){dragStart(el,el.getAttribute('data-crew'));}
 function rcClickP(el){el.getAttribute('data-plan')?openRelief(el):cardClick(el.getAttribute('data-crew'),parseInt(el.getAttribute('data-seq'),10));}
 async function planDelete(e,el){
   e.stopPropagation();
@@ -7721,13 +7721,13 @@ function escHtml(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/<
 // for display only — the stored value is never touched. A token that already carries a lower-case letter
 // is left alone, and known abbreviations (USVI, FL, UK...) survive an ALL-CAPS source.
 var CITY_KEEP={USVI:1,USA:1,US:1,UK:1,BVI:1,UAE:1,PR:1,DC:1,NY:1,FL:1,CA:1,TX:1,BC:1,AK:1,HI:1,NSW:1,QLD:1,UAV:1};
-function niceCity(v){
+function niceCity(v){ // drawn into HTML everywhere: the result is escaped (a typed port is text, §11c; bug hunt 14 Dec 2026)
   var t=String(v==null?'':v);
-  if(/[a-z]/.test(t))return t;
-  return t.replace(/[A-Za-z']+/g,function(w){
+  if(/[a-z]/.test(t))return escHtml(t);
+  return escHtml(t.replace(/[A-Za-z']+/g,function(w){
     if(CITY_KEEP[w.toUpperCase()])return w.toUpperCase();
     return w.charAt(0).toUpperCase()+w.slice(1).toLowerCase();
-  });
+  }));
 }
 // A green card whose projected sign-off has passed. Only Rita's recorded sign-off or the next Contract
 // Counter ends a leg (CLAUDE.md §11), so this seat is still held — by someone nobody has signed off.
@@ -8068,7 +8068,7 @@ function docTags(docs,son,soff){if(!docs||!docs.length)return '';son=son?String(
 // NOTES OF THIS CONTRACT (Miguel, 12 Oct 2026: "put those notes right below the sign-off workflow ... the notes for this current
 // contract ... we don't need all the notes over the history, we have them in the crew tab"): the dated notes logged since this
 // contract's sign-on (to its sign-off when it has ended), newest first. The full history stays on the Crew tab.
-function contractNotes(notes,son,soff){son=son?String(son).slice(0,10):'';soff=soff?String(soff).slice(0,10):'';var today=new Date().toISOString().slice(0,10);var end=(soff&&soff<today)?soff:'';
+function contractNotes(notes,son,soff,running){son=son?String(son).slice(0,10):'';soff=soff?String(soff).slice(0,10):'';var today=new Date().toISOString().slice(0,10);var end=(!running&&soff&&soff<today)?soff:''; // a contract still running past its sign-off (held / overdue) runs to today (§11d; bug hunt 14 Dec 2026)
   var list=(notes||[]).filter(function(n){var d=String(n.ts||'').slice(0,10);return d&&(!son||d>=son)&&(!end||d<=end);});
   var head='<div class=zlabel>Notes <span class=zcount>'+(son?('this contract &middot; since '+escHtml(fmtDateS(son))):'this contract')+'</span></div>';
   if(!list.length)return head+'<div class=ecnone>No notes logged in this contract. Earlier notes are on the Crew tab.</div>';
@@ -8192,7 +8192,7 @@ function portOptions(ports,date,current){var ta=(ports||[]).filter(function(p){r
    +'<div class=zlabel>Comment</div><textarea id=cmt placeholder="Note for this crew…">'+note+'</textarea>'
    +(legs?'<div class=zlabel>Contract history <span class=zcount>'+(d.legs||[]).length+' contract'+((d.legs||[]).length===1?'':'s')+'</span></div><div class=echist><table class=tbl><thead><tr><th>#</th><th>Ship</th><th>On</th><th>Off</th></tr></thead><tbody>'+legs+'</tbody></table></div>':'')
    +'<div class=zlabel>Sign-off workflow</div><div class=ecwf><button class="btn ghost" onclick="sendSignoffInstructions(\\''+id+'\\','+seq+')">Send instructions</button><button class="btn ghost" onclick="sendSignoffLink(\\''+id+'\\','+seq+')">Send sign-off link</button><button class="btn ghost" onclick="sendReviewInvite(\\''+id+'\\','+seq+')">Send review invite</button></div>'
-   +contractNotes(d.notes,e.signOn,e.signOff)
+   +contractNotes(d.notes,e.signOn,e.signOff,cardOverdue(e))
    +'<div class=ecfoot><button class=echide onclick="hideCrewFromBoard(\\''+id+'\\')" title="Remove this crew card from all rosters (reversible)">Hide crew card</button><span style="display:flex;align-items:center;gap:8px"><span id=cmtmsg class=csub></span><button class="btn ghost" onclick="closeRotModal()">Cancel</button><button class="btn green" onclick="saveContract(\\''+id+'\\','+seq+')">Save</button></span></div></div>';
   var w=document.createElement('div');w.id='rotmodal';w.className='modwrap';w.innerHTML=h;
   w.onclick=function(ev){if(ev.target===w)closeRotModal();};
@@ -9059,7 +9059,7 @@ function opsRows(rows){
       var n=keep.filter(function(x){return x.group===group;}).length;
       h+='<tr class="oc-mh'+(group==='overdue'?' oc-crit':'')+'"><td colspan=6>'+(group==='overdue'?'Past the sign-off':OPS_MONL[parseInt(group.slice(5,7),10)-1])+' &middot; '+n+'</td></tr>';}
     var cls=r.overdue||r.days<=14?'oc-crit':r.days<=30?'oc-warn':'';
-    var when='<b>'+(r.mark==='proj'?'~':'')+opsD(r.off)+(r.mark==='ok'?opsIc('check'):'')+'</b><small class="'+cls+'">'+(r.overdue?daysMD(-r.days)+' over':'in '+daysMD(r.days,r.off))+'</small>';
+    var when='<b>'+(r.mark==='proj'?'~':'')+opsD(r.off)+(r.mark==='ok'?opsIc('check'):'')+'</b><small class="'+cls+'">'+(r.overdue?daysMD(-r.days)+' over':r.days===0?'today':'in '+daysMD(r.days,r.off))+'</small>';
     var rel=r.reliever,chg='<span style="color:#33465C">'+escHtml(r.surname)+'</span><span class=oc-arr aria-hidden=true>&rarr;</span>';
     if(!rel)chg+='<span class=oc-nob>nobody planned</span>';
     else{chg+='<b>'+escHtml(rel.surname)+'</b>';
@@ -9523,7 +9523,7 @@ async function openCrew(id){
   // left column: the last contract, what people said, bonus
   var left='',right='';
   if(!last)left+='<div class="pfsec one"><div class=pflbl>Contracts <span>· none on file</span></div></div>';
-  if(K.length>1)left+='<div class=pfsec><div class=pflbl>Earlier contracts <span>· '+(K.length-1)+'</span></div>'+K.slice(1).map(function(x){return '<div class=pf2er><b>'+escHtml(niceShip(x.ship))+'</b><span>'+fmtDateS(x.on)+' → '+(x.off?fmtDateS(x.off):'open')+'</span><span>'+spanCompact(x.on,x.off||todayS)+'</span>'+pfSrc(x.offSource==='counter'?'counter':(x.offSource==='projected'?'projected':(x.offSource==='rita'||x.offSource==='card'?'typed':'tdg')))+(x.earlyDays?'<span class="cchip red">'+x.earlyDays+' d early</span>':'')+'</div>';}).join('')+'</div>';
+  if(K.length>1)left+='<div class=pfsec><div class=pflbl>Earlier contracts <span>· '+(K.length-1)+'</span></div>'+K.slice(1).map(function(x){return '<div class=pf2er><b>'+escHtml(niceShip(x.ship))+'</b><span>'+fmtDateS(x.on)+' → '+(x.off?fmtDateS(x.off):'open')+'</span><span>'+spanCompact(x.on,x.off||todayS)+'</span>'+pfSrc(x.offSource==='counter'?'counter':(x.offSource==='projected'?'projected':(x.offSource==='rita'||x.offSource==='card'?'typed':'tdg')))+(x.earlyDays?'<span class="cchip red">'+escHtml(x.earlyText||'')+' early</span>':'')+'</div>';}).join('')+'</div>';
   left+=pfPeople(PE,c.agency_id);
   if(bz&&!bz.error){
     var outs=bz.outcomes||[];
@@ -9598,7 +9598,7 @@ function pfAddMo(iso,n){var y=+iso.slice(0,4),m=+iso.slice(5,7)-1+n,dd=+iso.slic
 // its source), and what is left for the crew change (ONE checklist with a count, the way a CRM shows a deal's path).
 // Where each date came from and the travel cost fold away under the card. An ended contract keeps the header, the relay
 // and the facts; its crew-change record folds away with the rest.
-var PF3_SRC={tdg:'TDG debark · final',tdg_embark:'TDG embark',rita:'Typed in the console',card:'Reliever card',projected:'Projected',counter:'Contract Counter'};
+var PF3_SRC={tdg:'TDG debark · final',tdg_embark:'TDG embark',rita:'Typed in the console',card:'Reliever card',projected:'Projected',counter:'Contract Counter',file:'Ended per TDG file'};
 function pfContract(x,isCur,todayS,K,feed){
   var off=x.off,on=x.on,T=x.travel||[],D=x.dates||[];
   var offRow=D.filter(function(r){return r.what==='Sign-off'&&r.used;})[0]||null;
@@ -9814,7 +9814,7 @@ function pfCareer(K,feed,todayS,hiOn,next){
   var W=Math.max(1,t1-t0),pc=function(iso){return Math.max(0,Math.min(100,(dayNum(iso)-t0)/W*100));};
   // earlier contracts first, this one last: an older bar never covers the one the card is about
   var KK=K.slice().sort(function(a,b){return (hiOn&&a.on===hiOn?1:0)-(hiOn&&b.on===hiOn?1:0);});
-  var bars=KK.map(function(x){var a=pc(x.on),live=x.current&&x.off&&x.off>todayS,b=pc(live?todayS:(x.off||todayS)),p=x.planned?pc(x.planned):b;
+  var bars=KK.map(function(x){var a=pc(x.on),live=x.current&&x.off&&x.off>todayS,b=pc(x.current?todayS:(x.off||todayS)),p=x.planned?pc(x.planned):b;
     return '<div class="pf2cb'+(hiOn&&x.on!==hiOn?' dim':'')+(live?' live':'')+'" style="left:'+a+'%;width:'+Math.max(0.6,b-a)+'%" title="'+escHtml(niceShip(x.ship)+' · '+fmtDateS(x.on)+' → '+(x.off?fmtDateS(x.off):'open'))+'">'+(b-a>9?escHtml(niceShip(x.ship)):'')+'</div>'
       +(live?'<div class=pf2ct style="left:'+b+'%;width:'+Math.max(0.4,pc(x.off)-b)+'%" title="'+escHtml('Sign-off '+fmtDateS(x.off))+'"></div>':'')
       +(x.earlyDays?'<div class=pf2cp style="left:'+b+'%;width:'+Math.max(0,p-b)+'%"></div>':'');}).join('')
@@ -10172,7 +10172,7 @@ async function hiddenCardsModal(){
   var list=[];try{var r=await (await fetch('/api/crew?hidden=1')).json();list=r.crew||[];}catch(e){}
   var h='<div class=modcard><div class=modhd><div><div class=cname>Hidden cards</div><div class=csub>'+list.length+' hidden &middot; restore to bring back onto the rosters</div></div><button class="btn ghost" onclick="closeCrewModal()">Close ✕</button></div>';
   if(!list.length)h+='<div class=csub style="padding:16px 2px">No hidden cards. Use &ldquo;Hide card&rdquo; on a crew&rsquo;s Edit screen to remove a duplicate or mistaken entry from the rosters.</div>';
-  else h+='<div style="margin-top:10px">'+list.map(function(c){var nm=[c.first_name,c.last_name].filter(Boolean).join(' ')||c.agency_id;return '<div style="display:flex;justify-content:space-between;align-items:center;padding:9px 0;border-bottom:1px solid var(--line)"><span>'+nm+' <span class=csub>'+c.agency_id+(c.vessel_observed?(' &middot; '+c.vessel_observed):'')+'</span></span><button class="btn ghost" onclick="restoreCrew(\\''+c.agency_id+'\\')">Restore</button></div>';}).join('')+'</div>';
+  else h+='<div style="margin-top:10px">'+list.map(function(c){var nm=[c.first_name,c.last_name].filter(Boolean).join(' ')||c.agency_id;return '<div style="display:flex;justify-content:space-between;align-items:center;padding:9px 0;border-bottom:1px solid var(--line)"><span>'+escHtml(nm)+' <span class=csub>'+escHtml(c.agency_id)+(c.vessel_observed?(' &middot; '+escHtml(c.vessel_observed)):'')+'</span></span><button class="btn ghost" onclick="restoreCrew(\\''+escHtml(c.agency_id)+'\\')">Restore</button></div>';}).join('')+'</div>';
   h+='</div>';
   var w=document.createElement('div');w.id='crewmodal';w.className='modwrap';w.innerHTML=h;w.onclick=function(e){if(e.target===w)closeCrewModal();};document.body.appendChild(w);
 }
@@ -10213,7 +10213,7 @@ async function ntLoad(){
 }
 function ntWho(e){var s=String(e||'').split('@')[0].split(/[._-]/)[0];return s?s.charAt(0).toUpperCase()+s.slice(1).toLowerCase():'';}
 function ntGroup(day){var K=NOTES_STATE.contracts||[],today=new Date().toISOString().slice(0,10);
-  for(var i=0;i<K.length;i++){var k=K[i],end=k.off&&k.off<today?k.off:today;if(day>=k.on&&day<=end)return k;}return null;}
+  for(var i=0;i<K.length;i++){var k=K[i],end=!k.current&&k.off&&k.off<today?k.off:today;if(day>=k.on&&day<=end)return k;}return null;}
 function ntDraw(){
   var S=NOTES_STATE,w=document.getElementById('crewmodal');if(!S||!w)return;
   var _dr=document.getElementById('newNote');if(_dr)S.draft=_dr.value; // the draft survives a chip or an archive (13 Oct 2026)
@@ -10238,7 +10238,7 @@ function ntDraw(){
 var NT_FBK={order:'Rush order',rushcause:'Rush cause',rushcost:'Rush cost',ontime:'On time',acc:'Accuracy',par:'PAR',audit:'Audit'};
 function ntItem(it){
   var when=fmtDateS(String(it.at||'').slice(0,10))+(it.kind==='note'&&it.at&&String(it.at).length>10?' · '+new Date(it.at).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'}):'');
-  var col={note:['#E3EDFB','#1E6FD0'],intel:['#F8ECEB','#A0321F'],feedback:['#F1ECFA','#5A3FA6'],review:['#F1ECFA','#5A3FA6'],audit:['#F1ECFA','#5A3FA6']}[it.kind];
+  var col={note:['#E3EDFB','#1E6FD0'],intel:['#F8ECEB','#A0321F'],feedback:['#F1ECFA','#5A3FA6'],review:['#F1ECFA','#5A3FA6'],audit:['#F1ECFA','#5A3FA6'],survey:['#F1ECFA','#5A3FA6']}[it.kind]||['#F3F4F6','#374151'];
   var tag={note:'Note',intel:'Field intel',feedback:'Feedback',review:'Shipboard review',audit:'Printshop Ops Audit',survey:'Crew survey'}[it.kind];
   var body='',acts='';
   if(it.kind==='note'){body='<div class=nttext>'+escHtml(it.text)+'</div>';
