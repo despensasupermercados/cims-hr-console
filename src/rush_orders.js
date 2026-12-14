@@ -39,7 +39,7 @@ function itemsOf(json) {
 
 // rows: RUSH_SQL's answer (any hull, any date — cut here). legs: the board's ONE schedule (boardLegs), or null.
 // roster: crew rows for the name bridge, or null. Returns null without a sign-on (nothing to window over).
-export function rushSummary(rows, { sc, ship, from, to, roster = null, legs = null } = {}) {
+export function rushSummary(rows, { sc, ship, from, to, roster = null, legs = null, unread = null } = {}) {
   if (!from || !ship) return null;
   const k = shipKey(ship), end = to || "9999-12-31";
   const ix = buildCrewIndex(roster || []);
@@ -53,7 +53,11 @@ export function rushSummary(rows, { sc, ship, from, to, roster = null, legs = nu
       by: r.requester || null, parts: n2(r.subtotal), rush: n2((Number(r.freight) || 0) + (Number(r.clearance) || 0)),
       total: n2(r.grand_total), items: itemsOf(r.items), his: null, why: null, owner: null,
     };
-    if (reason === "vessel") {
+    if (reason === "vessel" && unread) {
+      // the schedule or the roster could not be read: nobody is charged, as on the Score Card (score_auto rule "unread",
+      // 8 Dec 2026) — a failed read used to fall back to the typed name (bug hunt 14 Dec 2026)
+      o.his = null; o.why = "the " + unread + " could not be read: nobody was charged — check whose miss it is";
+    } else if (reason === "vessel") {
       const w = legs ? missOwnerByBoard({ ...r, ship: r.ship }, sc, ix, legs) : missOwner(r.requester, sc, ix);
       o.his = w.mine ? true : (w.unplaced && w.unplaced.length ? null : false);
       o.why = w.why || (w.mine ? "his name is on the order" : null);
@@ -82,14 +86,14 @@ export function installRushOrders({ boardLegs }) {
     async summarize(env, rows, args) {
       const k = shipKey(args.ship);
       const needOwner = (rows || []).some((r) => String(r.miss_reason).toLowerCase() === "vessel" && shipKey(r.ship) === k && day(r.submitted_at) >= args.from);
-      let roster = null, legs = null;
+      let roster = null, legs = null, unread = null;
       if (needOwner) {
         [roster, legs] = await Promise.all([
-          env.DB.prepare("SELECT agency_id, first_name, last_name FROM crew").bind().all().then((r) => r.results || [], () => []),
-          Promise.resolve().then(() => boardLegs(env)).catch(() => null),
+          env.DB.prepare("SELECT agency_id, first_name, last_name FROM crew").bind().all().then((r) => r.results || [], () => { unread = unread || "roster"; return []; }),
+          Promise.resolve().then(() => boardLegs(env)).catch(() => { unread = "schedule"; return null; }),
         ]);
       }
-      return rushSummary(rows, { ...args, roster, legs });
+      return rushSummary(rows, { ...args, roster, legs, unread });
     },
   };
 }

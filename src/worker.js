@@ -25,7 +25,7 @@ import { isIntakeMail, intakeMail, sha256Hex, yearFromName } from "./mail_intake
 import { TRAVEL_2025 } from "./travel_data.js";
 import { resolveBaseline, isMoneyUser, feedbackSubmittable } from "./policy.js";
 import { crewDataGaps, hasGaps } from "./datagaps.js";
-import { SHIP_HISTORY } from "./ship_history.js"; import { boardSource, boardLegsFromDb, fetchOpenAssignments, pendingProjections, cardOverlapsSeat } from "./ship_leg_source.js"; import { fileWordBySc, completedOff, boardIssues } from "./board_truth.js"; import { handleRelief } from "./relief_api.js";
+import { SHIP_HISTORY } from "./ship_history.js"; import { boardSource, boardLegsFromDb, fetchOpenAssignments, pendingProjections, cardOverlapsSeat, fetchContractVisits, fetchTrainers, markAssignmentVisits } from "./ship_leg_source.js"; import { fileWordBySc, completedOff, boardIssues } from "./board_truth.js"; import { handleRelief } from "./relief_api.js";
 import { handleCrewImport, REGISTRY_CONTRACT_DDL, REGISTRY_CONTRACT_SEED_SQL } from "./crew_import_routes.js";
 import { buildShipKeys, canonShipWith, validShipKeys, AZAMARA_SHORT, clientOf, UNASSIGNED, normShip as normShipKey } from "./shipname.js";
 import { htmlPage, etagFor } from "./etag.js";
@@ -65,7 +65,7 @@ import { installAck } from "./signoff_ack.js";
 import { installInstr } from "./signoff_instructions.js";
 import { seatContexts } from "./signoff_context.js";
 import { shipSeats } from "./ship_seats.js";
-import { isShoreCrew, trainerSet, visitCardIds, cardVisitLine } from "./visits.js";
+import { isShoreCrew, trainerSet, visitCardIds, cardVisitLine, visitMap, isVisit } from "./visits.js";
 import { installAutoSend } from "./auto_send.js";
 import { installHousePass } from "./house_pass.js";
 import { installSbm } from "./sbm.js";
@@ -137,7 +137,13 @@ const _travelMonthly = installTravelMonthly({
 // Reports › Crew survey page and the Automation switch signed in; the daily run is OFF until switched on. Feedback only (§1).
 const ensureSurvey = memoEnsure(async (env) => { await env.DB.prepare("CREATE TABLE IF NOT EXISTS app_setting (k TEXT PRIMARY KEY, v TEXT)").run(); for (const q of SURVEY_DDL) await env.DB.prepare(q).run(); for (const q of SURVEY_ALTERS) await addColumn(env, q); }, SURVEY_DDL.concat(SURVEY_ALTERS).join("\n"));
 const _survey = installSurvey({ ensure: ensureSurvey, boardLegs: (env) => boardLegs(env), sendMail: sendViaMailer, json, today: () => TODAY(),
-  origin: (env) => env.HUB_ORIGIN || "https://cims.work" });
+  origin: (env) => env.HUB_ORIGIN || "https://cims.work",
+  // Rita's open cards, a trainer's trip marked a visit (the schedule's own rule): the survey's transfer check (14 Dec 2026)
+  openCards: async (env) => {
+    const [asg, vis, tr] = await Promise.all([fetchOpenAssignments(env), fetchContractVisits(env), fetchTrainers(env)]);
+    return markAssignmentVisits(asg, vis, tr).filter((a) => a && a.sc && a.sign_on)
+      .map((a) => ({ sc: a.sc, ship: a.ship || null, on: String(a.sign_on).slice(0, 10), off: a.planned_sign_off ? String(a.planned_sign_off).slice(0, 10) : null, visit: !!a.visit }));
+  } });
 // Live legs for auto-timing: the SAME resolved dates the Keyman board displays
 // and billing uses (rotationSections), NOT the historical keyman_contract3.
 // Since 16 Oct 2026 only CURRENT seats (an earmark's planned sign-off is not a sign-off to instruct), each carrying what the
@@ -2791,7 +2797,7 @@ async function rotationSections(env) {
   const today = TODAY();
   const normShip = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
   const AZ = ["journey", "onward", "quest", "pursuit"];
-  const [HIST, crewRowsRes, ovRowsRes, rdRes, edsRes, vpdRes, legsRes, openAsg, vesRes, depRes, cntRes, ageRes, snapRes, flagRes, runRes, hiddenRes, dismissRes, noteLogRes, trainerRes] = await Promise.all([
+  const [HIST, crewRowsRes, ovRowsRes, rdRes, edsRes, vpdRes, legsRes, openAsg, vesRes, depRes, cntRes, ageRes, snapRes, flagRes, runRes, hiddenRes, dismissRes, noteLogRes, trainerRes, visitRes] = await Promise.all([
     boardLegs(env),
     env.DB.prepare("SELECT agency_id, first_name, last_name, status, rank_observed, rank_override, vessel_observed, baseline_count, med_exp, sirb_exp, pp_exp, usv_exp, sch_exp, " + TDG_ABSENT_COL + " FROM crew " + TDG_ABSENT_JOIN + " WHERE redacted=0").all(),
     env.DB.prepare("SELECT agency_id, vessel_observed, status, retired, baseline_count, med_exp, sirb_exp, pp_exp, usv_exp, sch_exp FROM crew_override").all(),
@@ -2821,6 +2827,7 @@ async function rotationSections(env) {
     env.DB.prepare("SELECT sc, ship_key, dismissed_at FROM earmark_dismiss").all().catch(() => ({ results: [] })), // TDG earmarks Rita rejected (7 Oct 2026)
     env.DB.prepare("SELECT agency_id, MAX(ts) AS last_ts FROM crew_note_log WHERE archived_at IS NULL GROUP BY agency_id").all().catch(() => ({ results: [] })), // the card's note dot counts a note logged in THIS contract (12 Oct 2026)
     env.DB.prepare("SELECT sc FROM crew_trainer").all().catch(() => ({ results: [] })), // the trainer tag (17 Oct 2026, visits.js)
+    env.DB.prepare("SELECT sc, on_key, kind FROM contract_visit").all().catch(() => ({ results: [] })), // Rita's per-trip marks (a card not started yet, 14 Dec 2026)
   ]);
   // THE BOARD SAYS ITS OWN AGE (Miguel, 23-24 Sep 2026). Nothing anywhere said the Counter was the July
   // file, or that the count had been flat since 6 July; Rita found it from the outside. A NULL stamp
@@ -2842,6 +2849,7 @@ async function rotationSections(env) {
   const brandFor = (ship) => { const k = normShip(ship); if (shipBrand[k]) return shipBrand[k]; if (AZ.indexOf(k) >= 0) return "Azamara"; if (k.indexOf("ncl") >= 0 || k.indexOf("norwegian") >= 0) return "NCL"; return "Royal"; };
   const crewRows = crewRowsRes.results;
   const _trainers = trainerSet((trainerRes && trainerRes.results) || []);
+  const _visitMap = visitMap((visitRes && visitRes.results) || []);
   for (const c of crewRows) c.trainer = _trainers.has(c.agency_id); // a trainer is shoreside; their trips are visits (visits.js)
   const ovRows = ovRowsRes.results;
   const ovVessel = {}, ovMap = {}; for (const o of ovRows) { ovMap[o.agency_id] = o; if (o.vessel_observed != null && o.vessel_observed !== "") ovVessel[o.agency_id] = o.vessel_observed; }
@@ -3204,6 +3212,9 @@ async function rotationSections(env) {
       docs: (a.sign_on && docsRaw[a.sc]) ? contractDocBadge(docsRaw[a.sc], a.sign_on, a.planned_sign_off || null) : (docsBy[a.sc] || null), // against the plan's own dates (8 Oct 2026)
       jrWarn: (isJr(a.rank) && jrRule[kk] && jrRule[kk] !== "open") ? jrRule[kk] : null,
       hasNote: !!(rm2.note && String(rm2.note).trim()),
+      // a trainer's card that has not started is a training visit too (§10i; the board's reliever rule already skips it —
+      // legsFromRegistry): the instructions email named a trainer's card as the reliever (bug hunt 14 Dec 2026, Onward)
+      planVisit: isVisit(_visitMap, a.sc, a.sign_on, { agency_id: a.sc, first_name: a.first_name, last_name: a.last_name, trainer: _trainers.has(a.sc) }),
     });
   }
   for (const sc of earmarkSc) {

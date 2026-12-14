@@ -56,7 +56,7 @@ export function contractKey(r) {
 export function seatContexts(sections) {
   const out = {};
   for (const s of sections || []) {
-    const all = [].concat(s.crew || [], s.projections || []).filter((c) => c && c.agency_id && !c.visit);
+    const all = [].concat(s.crew || [], s.projections || []).filter((c) => c && c.agency_id && !c.visit && !c.planVisit); // a trainer's card not started yet too (14 Dec 2026)
     // Candidates: every dated card or seat on the ship, and TDG's undated Earmarked rows (on: null) as the last resort.
     const cands = all.filter((x) => x.tdgEarmark || iso(x.signOn)).map((x) => ({ sc: x.agency_id, on: x.tdgEarmark ? null : iso(x.signOn), x }));
     // A seat is a contract running on this hull: TDG's On board seat, or TDG's Earmarked word for the hull his contract is

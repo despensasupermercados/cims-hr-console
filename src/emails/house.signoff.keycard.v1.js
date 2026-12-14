@@ -41,6 +41,8 @@ const FB = "'DM Sans',Helvetica,Arial,sans-serif";
 
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const iso = (v) => (v && /^\d{4}-\d{2}-\d{2}/.test(String(v)) ? String(v).slice(0, 10) : null);
+// a first name that ends in a full stop takes none after it: "Time to rest, A.J." (bug hunt 14 Dec 2026; the instructions email's endDot)
+const dot = (name) => (/\.$/.test(String(name || "").trim()) ? "" : ".");
 const dayN = (d) => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) / 86400000;
 const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -124,7 +126,7 @@ export function houseKeyCardEmail(data) {
 
   const html = shell(`
    <div style="font-family:${FH};font-size:9px;font-weight:700;letter-spacing:2.4px;color:${T.greenInk};">STAFF HOUSE MANILA &mdash; ${d.eyebrow}</div>
-   <div style="font-family:${FH};font-size:22px;font-weight:600;color:${T.navy};margin-top:6px;line-height:1.25;">Time to rest, ${esc(first)}.<br>Manila has a bed for you.</div>
+   <div style="font-family:${FH};font-size:22px;font-weight:600;color:${T.navy};margin-top:6px;line-height:1.25;">Time to rest, ${esc(first)}${dot(first)}<br>Manila has a bed for you.</div>
    <div style="font-family:${FB};font-size:13.5px;color:${T.body};line-height:1.65;margin-top:9px;">You sign off <strong style="color:${T.navy};">${esc(off ? day(off) : "soon")}</strong> &mdash; ${esc(d.intro)}. Contract done, bags packed, and the last thing you need is an airport chair. CIMS keeps a four-bed studio by NAIA, free for crew. Pick a bed, get your pass, walk in &mdash; no approval, no waiting.</div>
 
    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:20px;border-radius:14px;">
@@ -178,7 +180,7 @@ export function houseKeyCardEmail(data) {
 
   const text = [
     `${d.eyebrow} — ${off ? day(off) : "soon"}`,
-    `Time to rest, ${first}. Manila has a bed for you.`,
+    `Time to rest, ${first}${dot(first)} Manila has a bed for you.`,
     "",
     `Contract done, bags packed, and the last thing you need is an airport chair. CIMS keeps a four-bed studio by NAIA, free for crew. Pick a bed, get your pass, walk in — no approval, no waiting.`,
     "",
