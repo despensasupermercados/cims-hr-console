@@ -2069,8 +2069,13 @@ Seven readers, every finding reproduced on the old code first. Pinned by `test/b
 - **The count file**: a row whose count cell cannot be read (blank, "-", "TBD") keeps the crew's loaded TDG count (it was
   listed unparsed AND "not in this file", and Apply deleted it).
 - **TDG's bill**: a named line with no ref is kept when any cost column carries a figure (a line billed and refunded the
-  same month nets to 0 and was dropped). November 2025's agency +67.17 / joining +60 / accounting +60 / refund −187.17 are
-  on its summary sheet, not its lines: re-loading that bill on Upload data (Rita) restores them; nothing was rewritten.
+  same month nets to 0 and was dropped) — a defensive rule; no real bill has shown such a line. **Correction, same day:** the
+  reason given for it was WRONG. November 2025's lines never lost anything: TDG reverses Emil Rondy Joseph's fees ON his own
+  line (CCO-2026-09-29-02, Constellation: agency −67.17, joining −60, accounting −60, air 383 = 195.83), while the bill's
+  summary sheet shows the same money as gross fees plus a −187.17 "refund". Same net, two ways of writing it; the console
+  holds the lines as TDG wrote them. Read on the real workbook with the console's own parser after Rita re-uploaded it (her
+  14 Dec 2026 load, 58 lines, unchanged). A difference between the summary sheet's categories and the lines is not a missing
+  line until the workbook says so.
 - **The kept contracts** (my 16 Nov / 8 Dec logic, corrected): the other copy of a contract TDG re-dated (same crew, hull,
   `REDATE_DAYS`) is never its next contract; the copy the latest file still carries ranks NEWEST (`closed_run_at || "~"`,
   as `contract_count.rankOf`); Rita's typed sign-off is found under either copy's embark. No production row moved on

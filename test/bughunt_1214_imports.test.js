@@ -4,7 +4,8 @@
 //      Upload dry-run says so in red and the inbox holds it (`cims_missing`), like a lost month (27 Oct 2026);
 //   2. a travel load that fails half way leaves the year as it was (the year was deleted first, then 100 rows at a time);
 //   3. a count-file row whose count cell cannot be read keeps the crew's loaded TDG count (it was "not in this file");
-//   4. a named bill line with no ref that nets to $0 is kept with its columns (November 2025's fees and refund).
+//   4. a named bill line with no ref that nets to $0 is kept with its columns (defensive; November 2025's real bill had no
+//      such line — its fees are reversed on a line WITH a ref, which was always loaded).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync, unlinkSync } from "node:fs";
