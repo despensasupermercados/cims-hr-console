@@ -13,6 +13,8 @@
 
 // turnarounds: that ship's turnaround days (8 Oct 2026): the projected sign-off lands on the nearest one (turnaround.js).
 import { snapToTurnaround } from "./turnaround.js";
+import { visitMap, isVisit, trainerSet } from "./visits.js";
+import { fetchContractVisits, fetchTrainers } from "./ship_leg_source.js";
 
 // THE NEXT EARMARK FOLLOWS THE LAST ONE (Miguel, 8 Oct 2026, on Beyond and Allure: "if I pick somebody ... automatically
 // I need you to give me a third card, which would be a second earmark"). `chain` = the ship's earmarks still to come
@@ -33,6 +35,10 @@ export function defaultProjectionDates({ ship, legs, today, brand, addMonths, mo
   const n = /azamara/i.test(String(brand || "")) ? azamaraMonths : months;
   let signOn = offs[0] || today, after = null;
   for (const e of (chain || [])) {
+    // A TRAINING VISIT NEVER ANCHORS THE CHAIN (night watch, 15 Dec 2026, Onward): a trainer's planned trip (visits.js, the
+    // card's `visit`) relieves nobody (§10i), so the next earmark follows the last CONTRACT. Jugao's card ends 11 Apr 2027,
+    // Jonathan Alonzo's visit card 8 Jun: the bench and the one-tap card were dated 8 Jun, Onward uncovered 58 days.
+    if (e && e.visit) continue;
     // An earmark saved without a sign-off still holds the seat for a contract: its sign-on + the contract length.
     const on = day(e && e.on), off = day(e && e.off) || (on ? addMonths(on, n) : null);
     if (!on || !off || on <= today || off < signOn) continue;
@@ -45,7 +51,8 @@ export function defaultProjectionDates({ ship, legs, today, brand, addMonths, mo
 
 // The ship's earmarks still to come, for the chain above: open cards on that hull whose sign-on is after today.
 export const SHIP_EARMARKS_SQL = `SELECT a.sign_on AS "on", a.planned_sign_off AS "off",
-         TRIM(COALESCE(c.first_name,'') || ' ' || COALESCE(c.last_name,'')) AS name
+         TRIM(COALESCE(c.first_name,'') || ' ' || COALESCE(c.last_name,'')) AS name,
+         c.agency_id AS sc, c.first_name, c.last_name
     FROM assignment a
     JOIN contract k ON k.id = a.contract_id
     JOIN crew c ON c.id = k.crew_id
@@ -59,7 +66,7 @@ export async function createProjection(env, { agencyId, ship, today }, deps) {
   if (!agencyId || !ship || ship === "__POOL__") return { ok: false, error: "bad_request" };
   // deps.chain (the drag, the one-tap bench, Add crew): the new card follows the ship's last earmark. The TDG-earmark
   // card at Apply does not chain (the review may be removing the earmark it would follow in the same batch).
-  const [cr, ves, legs, dup, chain] = await Promise.all([
+  const [cr, ves, legs, dup, chainRows, visits, trainers] = await Promise.all([
     env.DB.prepare("SELECT id FROM crew WHERE agency_id=? AND redacted=0").bind(agencyId).first(),
     env.DB.prepare("SELECT id, name, brand FROM vessel WHERE name=?").bind(ship).first(),
     boardLegs(env),
@@ -72,7 +79,11 @@ export async function createProjection(env, { agencyId, ship, today }, deps) {
         LIMIT 1`
     ).bind(agencyId, ship).first(),
     deps.chain ? env.DB.prepare(SHIP_EARMARKS_SQL).bind(ship, today).all().then((r) => (r && r.results) || []).catch(() => []) : Promise.resolve([]),
+    deps.chain ? fetchContractVisits(env) : Promise.resolve([]), // which earmark is a training visit (visits.js, the trip's own rule)
+    deps.chain ? fetchTrainers(env) : Promise.resolve([]),
   ]);
+  const vm = visitMap(visits), ts = trainerSet(trainers);
+  const chain = (chainRows || []).map((e) => ({ ...e, visit: isVisit(vm, e.sc, e.on, { agency_id: e.sc, first_name: e.first_name, last_name: e.last_name, trainer: ts.has(e.sc) }) }));
   if (!cr) return { ok: false, error: "not_found" };
   if (!ves) return { ok: false, error: "unknown_ship" };
   if (dup) return { ok: false, error: "already_projected", id: dup.id }; // one crew, two ships is fine; the same ship twice is a slip

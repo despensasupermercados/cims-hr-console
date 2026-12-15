@@ -4,7 +4,8 @@ import { groupPortDays } from "./city_resolver.js";
 import { buildReliefBoard, validateWrite } from "./relief_board.js";
 import { RELIEF_HTML } from "./relief_ui.js";
 import { htmlPage } from "./etag.js";
-import { boardLegsFromDb, fetchVesselBrands } from "./ship_leg_source.js";
+import { boardLegsFromDb, fetchVesselBrands, fetchContractVisits, fetchTrainers } from "./ship_leg_source.js";
+import { visitMap, isVisit, trainerSet } from "./visits.js";
 import { fetchBoardPortDays, fetchAzamaraTurnarounds } from "./port_days.js";
 import { docBadge } from "./keyman_deploy.js";
 import { DEPLOY_HTML } from "./relief_deploy.js";
@@ -55,6 +56,9 @@ export function printerLegsFromBoard(legs, vessels) {
 export async function reliefBoardData(env, today) {
   // ONE wave (CLAUDE.md §12). The itinerary is fetched for the card dates only — never the whole
   // 40k-row table (port_days.js, 2026-09-15). Azamara turnarounds come as their own small list.
+  // which card is a training visit (visits.js, the trip's own rule): never the reliever, never a link of the chain. Started in
+  // the same turn as the wave below, so it rides the same D1 batch (§12).
+  const visitsP = Promise.all([fetchContractVisits(env), fetchTrainers(env)]);
   const [cfgRow, pd, taRows, flagRes, boardRows, vessels, inForceRes] = await Promise.all([
     env.DB.prepare("SELECT critical_days, due_days FROM relief_window_config WHERE key='default'").first(),
     fetchBoardPortDays(env),
@@ -69,7 +73,7 @@ export async function reliefBoardData(env, today) {
             a.succeeds_assignment_id, a.eccr, a.air, a.hotel, a.on_date_conf, a.off_date_conf,
             a.instructions_sent_at, a.signoff_link_sent_at, a.review_invite_sent_at,
             v.brand AS brand, COALESCE(v.name, a.vessel_name) AS ship_short,
-            TRIM(COALESCE(cr.first_name,'') || ' ' || COALESCE(cr.last_name,'')) AS crew_name,
+            TRIM(COALESCE(cr.first_name,'') || ' ' || COALESCE(cr.last_name,'')) AS crew_name, cr.first_name, cr.last_name,
             cr.agency_id AS sc,
             COALESCE(NULLIF(o.med_exp,''), cr.med_exp) AS med_exp, COALESCE(NULLIF(o.sirb_exp,''), cr.sirb_exp) AS sirb_exp,
             COALESCE(NULLIF(o.pp_exp,''), cr.pp_exp) AS pp_exp, COALESCE(NULLIF(o.usv_exp,''), cr.usv_exp) AS usv_exp,
@@ -82,6 +86,8 @@ export async function reliefBoardData(env, today) {
       WHERE a.actual_sign_off IS NULL`
     ).all(),
   ]);
+  const [visits, trainers] = await visitsP;
+  const vm = visitMap(visits), ts = trainerSet(trainers);
   // THE SAME DEFINITION AS THE BOARD (CLAUDE.md §11): boardLegsFromDb has already applied Rita's recorded
   // sign-offs and TDG's held rule (§10d) — applying a recorded sign-off a second time here would drop a crew
   // the file still has On board past it, and with them the ship's "Add earmark" slot.
@@ -148,6 +154,7 @@ export async function reliefBoardData(env, today) {
     succeeds_assignment_id: r.succeeds_assignment_id,
     eccr: r.eccr, air: r.air, hotel: r.hotel, on_date_conf: r.on_date_conf, off_date_conf: r.off_date_conf,
     instructions_sent_at: r.instructions_sent_at, signoff_link_sent_at: r.signoff_link_sent_at, review_invite_sent_at: r.review_invite_sent_at,
+    visit: isVisit(vm, r.sc, r.sign_on, { agency_id: r.sc, first_name: r.first_name, last_name: r.last_name, trainer: ts.has(r.sc) }),
   }));
 
   const assignments = printers.concat(relievers);
