@@ -359,7 +359,12 @@ in the review, Rita's decision per row, the rest of the file applies regardless:
   relieved** (night watch, 20 Oct 2026, Pursuit: Jonathan Alonzo teaching to 24 Oct dated the bench and the one-tap card;
   without him it was Kevin Jugao's 31 Oct, a seat A.J. Baleña aboard since 16 Oct already holds): never a training visit,
   never a contract a FILE ROW already relieves (`leg.reliever` without a card — the relief's own leg dates it); a relief
-  still only a card is the chain's, as before. Pinned by `test/earmark_chain.test.js`.
+  still only a card is the chain's, as before. Pinned by `test/earmark_chain.test.js`. **Nor is a trainer's planned visit a link of
+  the chain** (night watch, 15 Dec 2026, Onward: Jugao's card ends 11 Apr 2027, Jonathan Alonzo's visit card 8 Jun — the bench, the
+  one-tap / drag / Add crew card and the relief panel's new earmark were dated 8 Jun, 58 days uncovered): `defaultProjectionDates`
+  skips a chain entry marked `visit` (the board's `planVisit`; `createProjection` and the relief board read `isVisit` over
+  contract_visit + crew_trainer), the relief board never picks a visit card as the ship's reliever and `lastInChain` skips it; a
+  trip Rita marks a full contract is a link as before. Pinned by `test/earmark_chain_visit.test.js`.
 - **The Keyman rail: Search, and a year / month filter that works** (same day: "I looked at picking a year and month .. I
   think there is an issue"; "instead of having a find ship .. I wanna just call it search .. by ship, by city .. by name").
   `legInFilter` compares ISO strings (it parsed dates as UTC and read them in local time: a contract ending Dec 1 missed

@@ -78,8 +78,11 @@ export function buildReliefBoard({ assignments = [], portDaysByShip = {}, config
     // If the only reliever on file has boarded, keep them but mark it: the seat is covered, not open.
     const relievers = list.filter((a) => a.role === "reliever")
       .sort((a, b) => String(a.on_date || "9999").localeCompare(String(b.on_date || "9999")));
-    const pending = relievers.filter((a) => !a.on_date || a.on_date > today);
-    const relieverRaw = pending[0] || relievers[relievers.length - 1] || null;
+    // A trainer's training visit relieves nobody (§10i; night watch, 15 Dec 2026, Onward: Alonzo's visit card and Jugao's
+    // card both start 8 Jan). It stays in `relievers` below, so Rita still opens its card.
+    const relief = relievers.filter((a) => !a.visit);
+    const pending = relief.filter((a) => !a.on_date || a.on_date > today);
+    const relieverRaw = pending[0] || relief[relief.length - 1] || null;
     const relieverAboard = !!(relieverRaw && relieverRaw.on_date && relieverRaw.on_date <= today);
     const pd = portDaysByShip[key] || [];
     const hasDep = pd.length > 0 ||
@@ -99,6 +102,7 @@ export function buildReliefBoard({ assignments = [], portDaysByShip = {}, config
         tags: { eccr: !!a.eccr, air: !!a.air, hotel: !!a.hotel, on_date_conf: !!a.on_date_conf, off_date_conf: !!a.off_date_conf },
         workflow: workflowStatus(a),
         sc: a.sc || null, docs: a.docs || null, // the earmark panel's Documents tags (8 Oct 2026)
+        visit: !!a.visit, // a training visit: no link of the chain (lastInChain)
       };
     };
 

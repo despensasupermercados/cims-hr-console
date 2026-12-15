@@ -3390,7 +3390,7 @@ async function rotationSections(env) {
     if (!sec.crew || !sec.crew.length) continue;
     // The chain (8 Oct 2026, Beyond / Allure): with an earmark still to come, the list is for the NEXT one — measured on
     // the last earmark's sign-off, the day the one-tap card would start (the same chain createProjection reads).
-    const chain = (sec.projections || []).filter((p) => !p.aboard && p.signOn).map((p) => ({ on: p.signOn, off: p.signOff, name: p.name }));
+    const chain = (sec.projections || []).filter((p) => !p.aboard && p.signOn).map((p) => ({ on: p.signOn, off: p.signOff, name: p.name, visit: !!p.planVisit }));
     const d = defaultProjectionDates({ ship: sec.ship, legs: HIST, today, brand: sec.brand, addMonths: addMonthsISO, turnarounds: (HIST.turnarounds || {})[String(sec.ship).trim().toLowerCase()] || [], chain });
     const r = rankBench(benchP, { ...benchArgs(sec), reliefDate: d.signOn, signOff: d.signOff });
     sec.bench = { date: d.signOn, signOff: d.signOff, after: d.after || null, rows: r.ready.slice(0, BENCH_TOP), total: r.ready.length, rules: r.rules };

@@ -233,7 +233,7 @@ const RB=(()=>{
  // The one a NEW earmark relieves (8 Oct 2026, the chain): the earmark with the latest sign-off on the ship, else the
  // reliever who joined, else the printer — the same rule the board's list and the one-tap card use.
  // An earmark without a sign-off holds the seat for a contract (sign-on + 7 months, Azamara 5), as on the board.
- function lastInChain(row){var best=null,n=/azamara/i.test(String(row.vessel_key||""))?5:7;(row.relievers||[]).forEach(function(x){var r=(x&&!x.off_date&&x.on_date)?Object.assign({},x,{off_date:addMonths(x.on_date,n)}):x;if(r&&r.off_date&&(!best||r.off_date>best.off_date))best=r;});
+ function lastInChain(row){var best=null,n=/azamara/i.test(String(row.vessel_key||""))?5:7;(row.relievers||[]).forEach(function(x){if(x&&x.visit)return;var r=(x&&!x.off_date&&x.on_date)?Object.assign({},x,{off_date:addMonths(x.on_date,n)}):x;if(r&&r.off_date&&(!best||r.off_date>best.off_date))best=r;});
   var p=row.printer;if(best&&(!p||!p.off_date||best.off_date>=p.off_date))return best;return (row.reliever&&row.reliever.aboard)?row.reliever:p;}
  async function open(key,role,aid){const row=BOARD.find(r=>r.vessel_key===key);
   // Opened from a Keyman card: THAT card's projection (by assignment id), never the one the board picks as reliever (5 Oct 2026).
