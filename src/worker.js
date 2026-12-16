@@ -35,7 +35,7 @@ import { contractLedgerRow, psRank, psSalary } from "./ledger.js";
 import { contractCounts, fullContracts, deriveStatus } from "./contracts.js";
 import { parseCompletedContracts, bridgeCounts, diffCounts, cumulativeContracts, completedSince, normId as normCountId } from "./contract_count.js";
 import { scheduleBySc, crewStatus, NOT_IN_FILE, TDG_ABSENT_JOIN, TDG_ABSENT_COL, isOffFleet, OFF_FLEET } from "./crew_status.js";
-import { buildCrewProfile, statementContracts, feedbackFile } from "./crew_profile.js";
+import { buildCrewProfile, statementContracts, statementRoutes, ownedEdit, feedbackFile } from "./crew_profile.js";
 import { statementEmail, TEMPLATE_ID as STATEMENT_TEMPLATE_ID } from "./emails/hr.statement.v2.js";
 import { parseContractCounterFull, buildKeymanRows, shrinkReport, replacePlan } from "./keymanimport.js";
 import { fetchCurrentCounterLegs, KC3_LEGS_SQL } from "./counter_legs.js";
@@ -3975,7 +3975,9 @@ async function gatherStatement(env, id) {
   const effFc = cc.n;
   const bonus = { rank: psRank(effFc, true), base_salary_usd: psSalary(effFc), contracts: effFc, contracts_source: cc.source, contracts_as_of: tdgRow ? (tdgRow.as_of || null) : null, contracts_added: cc.added, count, baseline_set: baseline != null, nextRungIfClean: ladderValue(count + 1), outcomes: outs.results };
   // The route the PDF prints: the leg's own ports, else the ones Rita typed for that contract — as the profile reads them.
-  for (const k of contracts) { const e = (portRes.results || []).find((r) => (r.on_key || r.sign_on) && String(r.on_key || r.sign_on).slice(0, 10) === String(k.on || "").slice(0, 10)); if (e && !k.from && !k.to && (e.embark || e.disembark)) { k.from = e.embark || null; k.to = e.disembark || null; } }
+  // An edit is the contract's its key is NEAREST to (16 Dec 2026, Vicedo: embarked 24 Jul, Rita's edit under 25 Jul); the Counter's rows the same way.
+  const own = sched.contracts.length ? statementRoutes(HIST, id, portRes.results) : counterRows.map(ownedEdit(counterRows, portRes.results));
+  contracts.forEach((k, i) => { const e = own[i]; if (e && !k.from && !k.to && (e.embark || e.disembark)) { k.from = e.embark || null; k.to = e.disembark || null; } });
   return { crew, contracts, daysWorked: sched.seaDays, bonus, generatedAt: new Date().toISOString(), fileAt: rsRow && rsRow.run_at ? String(rsRow.run_at).slice(0, 10) : null };
 }
 // GET /api/crew/statement.pdf?id= -> server-generated PDF (download). Works today, no R2/email needed.

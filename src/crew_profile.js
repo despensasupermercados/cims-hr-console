@@ -367,16 +367,43 @@ function normStatusWord(s) {
   return t;
 }
 
+// THE ROUTE RITA TYPED, read by the profile's rule (night watch, 16 Dec 2026: Vicedo, Journey — TDG embarked him 24 Jul,
+// Rita's edit is filed under 25 Jul; the statement matched the day exactly and printed the contract with no route while
+// the profile showed Warnemünde -> Bridgetown). An edit belongs to ONE contract, the one its key is nearest to within
+// NEAR; a contract reads the nearest edit it owns. `owners` are every leg of the crew, training visits included: a visit
+// owns its own edit even though the statement does not print it.
+export function ownedEdit(owners, edits) {
+  const keyOf = (e) => iso(e && (e.on_key || e.sign_on));
+  const O = (Array.isArray(owners) ? owners : []).filter((x) => x && iso(x.on)).slice().sort((a, b) => (iso(a.on) < iso(b.on) ? -1 : iso(a.on) > iso(b.on) ? 1 : 0));
+  const E = (Array.isArray(edits) ? edits : []).filter((e) => keyOf(e));
+  const gap = (a, b) => { const g = daysBetween(a, b); return g == null || Math.abs(g) > NEAR ? null : Math.abs(g); };
+  const nearest = (list, dayOf, d) => { let best = null, bg = null; for (const x of list) { const g = gap(dayOf(x), d); if (g != null && (bg == null || g < bg)) { best = x; bg = g; } } return best; };
+  const ownerOf = new Map(E.map((e) => [e, nearest(O, (x) => iso(x.on), keyOf(e))]));
+  return (leg) => nearest(E.filter((e) => ownerOf.get(e) === leg), keyOf, iso(leg && leg.on));
+}
+
+// The crew's legs the statement reads (all of them, visits included) and the ones it prints, oldest first: ONE definition
+// for the rows and for the routes beside them, so the two lists stay aligned by index.
+function statementLegs(legs, sc) {
+  // A training visit is not a contract: it is left off the crew's statement (Miguel, 21 Oct 2026: "left off the crew's
+  // statement, is a training visit"; visits.js marks the leg). Neither its row nor its days are printed.
+  const all = (Array.isArray(legs) ? legs : []).filter((l) => l && l.sc === sc && l.ours !== false && iso(l.on))
+    .sort((a, b) => (a.on < b.on ? -1 : a.on > b.on ? 1 : 0));
+  return { all, rows: all.filter((l) => !l.visit) };
+}
+// Rita's edit for each printed row (statementContracts' order), null where the leg carries its own ports or none is hers.
+export function statementRoutes(legs, sc, edits) {
+  const { all, rows } = statementLegs(legs, sc), editOf = ownedEdit(all, edits);
+  return rows.map((l) => (l.embark || l.disembark ? null : editOf(l)));
+}
+
 // The statement PDF's contract table and sea-days, from the SAME schedule as the profile (12 Oct 2026: the PDF
 // read the Counter and printed James Agbada "projected Nov 21" and 163 sea-days while the page said Sep 5 and
 // 126). Oldest first, numbered in order; a sign-off TDG, Rita or a reliever card gave is "actual" once it has
 // passed, a projected one stays "projected".
 export function statementContracts(legs, sc, today) {
   const t = iso(today) || new Date().toISOString().slice(0, 10);
-  // A training visit is not a contract: it is left off the crew's statement (Miguel, 21 Oct 2026: "left off the crew's
-  // statement, is a training visit"; visits.js marks the leg). Neither its row nor its days are printed.
-  const rows = (Array.isArray(legs) ? legs : []).filter((l) => l && l.sc === sc && l.ours !== false && !l.visit && iso(l.on))
-    .sort((a, b) => (a.on < b.on ? -1 : a.on > b.on ? 1 : 0));
+  const { rows } = statementLegs(legs, sc);
   let seaDays = 0;
   const contracts = rows.map((l, i) => {
     // A CURRENT contract is never "signed off" on the statement: overdue, or held because TDG still has them On board
