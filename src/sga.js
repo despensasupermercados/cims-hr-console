@@ -187,6 +187,12 @@ export function parseSgaManning(rows, period = {}) {
   // a cell that is a number (TDG's own number, or " 1,169.60 " / "$15.00" / "(50.00)"), never a label with digits in it
   const isNumCell = (x) => typeof x === "number" || (/\d/.test(String(x)) && !/[A-Za-z]/.test(String(x)));
   const lastNum = (r) => { for (let j = r.length - 1; j >= 0; j--) if (r[j] !== "" && r[j] != null && isNumCell(r[j])) return num(r[j]); return 0; };
+  const hasNum = (r) => r.some((x) => x !== "" && x != null && isNumCell(x));
+  // TDG'S "TOTAL" ROW (night watch, 18 Dec 2026): November 2026's bill reads SUBTOTAL $74,150.38 · "ADD: October SGA Balance"
+  // $2,284.37 · "TOTAL" $76,434.75 · a GRAND TOTAL row with no number. The TOTAL was kept as one more adjustment and the blank
+  // GRAND TOTAL read as $0, so a bill that adds up to the cent was held as "does not reconcile". The TOTAL row is TDG's total;
+  // a GRAND TOTAL TDG left without a number takes it.
+  let total = null;
   for (let i = h.row + 1; i < rows.length; i++) {
     const r = rows[i] || [];
     const first = txt(r.slice(0, 3).map(txt).find((x) => x) || "");
@@ -194,11 +200,12 @@ export function parseSgaManning(rows, period = {}) {
     if (sb && /VESSELS/.test(up(first))) { brand = sb; continue; }
     // the GRAND TOTAL row ends the table: its last number is TDG's total; the rows after it are signatures
     const joined = r.map(up).join(" ");
-    if (/GRAND TOTAL/.test(joined)) { grand = lastNum(r); break; }
+    if (/GRAND TOTAL/.test(joined)) { grand = hasNum(r) || total == null ? lastNum(r) : total; break; }
     if (/(^| )SUB ?TOTAL( |$)/.test(joined)) { subtotal = lastNum(r); continue; }
     if (subtotal != null) {
       const label = txt(r.map(txt).find((x) => x && !isNumCell(x)) || "");
       const amt = lastNum(r);
+      if (/^TOTAL$/i.test(label)) { if (hasNum(r)) total = amt; continue; }
       if (label && amt) adjustments.push({ label, amount: amt });
       continue;
     }
