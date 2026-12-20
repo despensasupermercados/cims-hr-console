@@ -83,6 +83,7 @@ import { installHub, HUB_DDL } from "./crew_hub_routes.js";
 import { hubHomePage, HUB_HOST } from "./crew_hub.js";
 import { installWelcome, WELCOME_DDL, WELCOME_ALTERS } from "./welcome_send.js";
 import { installTravelMonthly } from "./travel_monthly_send.js";
+import { installReportOutbox, REPORT_OUTBOX_DDL } from "./report_outbox.js";
 import { installSurvey, SURVEY_DDL, SURVEY_ALTERS } from "./crew_survey_send.js";
 
 // The ship's printshop mailbox is copied on the instructions email (26 Oct 2026): cims-timecard ship_contact, read only.
@@ -132,6 +133,19 @@ const _travelMonthly = installTravelMonthly({
   training: async (env) => { await ensureSga(env); return (await env.DB.prepare("SELECT year, month, rental, utilities, hotel, air, other, bank_charge, total FROM training_cost").all()).results || []; },
   getMeta: async (env, k) => { await _metaReady(env); const r = await env.DB.prepare("SELECT v FROM data_meta WHERE k=?").bind(k).first(); return r ? r.v : null; },
   setMeta: async (env, k, v) => { await _metaReady(env); await env.DB.prepare("INSERT INTO data_meta (k,v) VALUES (?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v").bind(k, v).run(); },
+  send: sendViaMailer, log: logActivity, now: () => new Date() });
+// The report outbox (src/report_outbox.js; Miguel, 20 Dec 2026: invoice analysis mails from the platform, not his
+// personal account): rows INSERTed over the authenticated Cloudflare D1 connection by the scheduled invoice task;
+// the hourly cron sends them via the mailer. Recipients locked to dg3.com / cims.work in the module.
+const _reportOutboxReady = memoEnsure(async (env) => { await env.DB.prepare(REPORT_OUTBOX_DDL).run(); }, REPORT_OUTBOX_DDL);
+const _reportOutbox = installReportOutbox({
+  ensure: _reportOutboxReady,
+  rows: async (env, limit) => (await env.DB.prepare("SELECT id, created_at, template_id, subject, html, to_csv, reply_to, attempts FROM report_outbox WHERE sent_at IS NULL AND expired_at IS NULL ORDER BY id LIMIT ?").bind(limit).all()).results || [],
+  stamp: async (env, id, patch) => {
+    const keys = ["sent_at", "expired_at", "attempts", "last_error"].filter((k) => patch[k] !== undefined);
+    if (!keys.length) return;
+    await env.DB.prepare("UPDATE report_outbox SET " + keys.map((k) => k + "=?").join(", ") + " WHERE id=?").bind(...keys.map((k) => patch[k]), id).run();
+  },
   send: sendViaMailer, log: logActivity, now: () => new Date() });
 // The end-of-contract crew survey (Miguel, 22–23 Oct 2026, src/crew_survey_send.js): /hub/survey/<token> public, the
 // Reports › Crew survey page and the Automation switch signed in; the daily run is OFF until switched on. Feedback only (§1).
@@ -539,6 +553,8 @@ if (ctx && ctx.waitUntil) ctx.waitUntil(ensureRegistrySnapshot(env).then(() => m
     // The monthly travel dashboard email, the last Monday of the month at 08:00 Budapest (src/travel_monthly_send.js).
     if (ctx && ctx.waitUntil) ctx.waitUntil(_travelMonthly.run(env, event).catch(function (e) { console.error("travel_monthly", (e && e.stack) || e); }));
     if (ctx && ctx.waitUntil) ctx.waitUntil(_travelMonthly.remind(env, event).catch(function (e) { console.error("travel_reminder", (e && e.stack) || e); }));
+    // The report outbox drain (src/report_outbox.js): platform-sent report emails written by the scheduled invoice task.
+    if (ctx && ctx.waitUntil) ctx.waitUntil(_reportOutbox.drain(env).catch(function (e) { console.error("report_outbox", (e && e.stack) || e); }));
     // SBM review sweep (T-7 invite / T-4 reminder). Guarded so a sweep failure can never break the existing cron.
     if (ctx && ctx.waitUntil) ctx.waitUntil(_sbm.sbmDailySweep(env).catch(function (e) { console.error("sbm_sweep", (e && e.stack) || e); }));
     // Printshop Audit sweep: 12-hour reminder, 24-hour overdue note to the auditor, reads that did not finish (audit_request.js).
