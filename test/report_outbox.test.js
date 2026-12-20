@@ -83,3 +83,5 @@ test("reply_to outside the allowed domains is dropped from the envelope", async 
 test("DDL creates the table idempotently", () => {
   assert.ok(/CREATE TABLE IF NOT EXISTS report_outbox/.test(REPORT_OUTBOX_DDL));
 });
+
+// CI trigger: apply-bot pushes with the Actions token, which emits no pull_request event; this comment re-runs the gate on the rebuilt worker.js.
