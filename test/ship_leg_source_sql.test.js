@@ -240,3 +240,43 @@ test("8 Dec: an in-force card carries Rita's ON-date tick into the schedule (onC
   const legs2 = mergeBoardLegs([], await fetchCurrentAssignments(env, TODAY), TODAY, []);
   assert.equal(legs2.find((l) => l.sc === "SC-1").onConfirmed, true);
 });
+
+// NIGHT WATCH, 21 Dec 2026: Ida Purnama, Xcel. His Contract Counter contract (26 Apr) ended on the sign-off Rita typed, 28 Nov;
+// TDG's file of 14 Dec embarked him on Xcel again on 9 Dec (the kept record holds it, open); the file of 20 Dec still has him
+// On board Xcel but WITHOUT the embark date. The schedule had no running leg for him, so the board's "known completed" rule read
+// the 28 Nov sign-off as the end of the contract TDG has him On board for: he left Xcel on the board, the audit site and HON's
+// seat reader, while TDG says On board. The kept record's open contract on that hull dates the undated row (TDG's own word).
+test("21 Dec: an undated On board row takes the embark the kept record holds for that hull (Purnama, Xcel)", async () => {
+  const { REGISTRY_CONTRACT_DDL } = await import("../src/crew_import_routes.js");
+  const { completedOff } = await import("../src/board_truth.js");
+  const { knownCompleted } = await import("../src/crew_status.js");
+  const d = db();
+  d.exec(REGISTRY_CONTRACT_DDL);
+  d.exec(`
+    INSERT INTO vessel (id,name,brand) VALUES ('ves_xcel','Xcel','Celebrity');
+    INSERT INTO crew (id,agency_id,first_name,last_name,status) VALUES ('cp','SC-P','Ida','Purnama','On board');
+    INSERT INTO registry_snapshot (agency_id,status,vessel,run_at,name,raw_status,embarked_at) VALUES
+      ('SC-P','On board','MV CELEBRITY XCEL','2026-12-20T14:22:00.000Z','Ida Bagus Made Purnama','On board',NULL);
+    INSERT INTO keyman_contract3 (sc,km,ship,st,seq,sign_on,proj_off) VALUES ('SC-P',NULL,'Xcel',NULL,1,'2026-04-26','2026-11-21');
+    INSERT INTO contract_edit (sc,seq,sign_on,sign_off,ship,off_conf,updated_at,on_key) VALUES
+      ('SC-P',1,'2026-04-26','2026-11-28','Xcel',1,'2026-11-14T12:16:08.073Z','2026-04-26');
+    INSERT INTO registry_contract (sc,embarked_at,vessel,debarked_at,name,first_run_at,last_run_at,closed_run_at) VALUES
+      ('SC-P','2026-12-09','MV CELEBRITY XCEL',NULL,'Ida Bagus Made Purnama','2026-12-11T09:23:06.097Z','2026-12-14T17:39:46.490Z',NULL);
+  `);
+  const today = "2026-12-21";
+  const legs = await boardLegsFromDb(envFor(d), today);
+  const p = legs.filter((l) => l.sc === "SC-P");
+  const cur = p.find((l) => l.is_current);
+  assert.ok(cur, "a running contract on Xcel");
+  assert.equal(cur.on, "2026-12-09", "dated by the kept record (TDG's 14 Dec word)");
+  assert.equal(String(cur.ship).toLowerCase().includes("xcel"), true);
+  assert.equal(completedOff(legs, "SC-P", "xcel", today, (s) => String(s).toLowerCase().replace(/^mv\s+celebrity\s+/, "")), null, "the board does not read the 28 Nov sign-off as the end of it");
+  assert.equal(knownCompleted(p, today, "MV CELEBRITY XCEL"), false, "nor does the crew's status");
+  const old = p.find((l) => l.on === "2026-04-26");
+  assert.ok(old && !old.is_current && old.off === "2026-11-28", "the April contract stays ended on Rita's 28 Nov");
+  // a kept contract on ANOTHER hull never dates the row, and a row with its own embark keeps it
+  d.exec("UPDATE registry_contract SET vessel='MV CELEBRITY APEX'");
+  assert.equal((await boardLegsFromDb(envFor(d), today)).filter((l) => l.sc === "SC-P" && l.is_current).length, 0);
+  d.exec("UPDATE registry_contract SET vessel='MV CELEBRITY XCEL'; UPDATE registry_snapshot SET embarked_at='2026-12-10'");
+  assert.equal((await boardLegsFromDb(envFor(d), today)).find((l) => l.sc === "SC-P" && l.is_current).on, "2026-12-10");
+});

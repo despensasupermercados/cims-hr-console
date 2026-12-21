@@ -471,6 +471,29 @@ export async function fetchKeptContracts(env) {
     return results || [];
   } catch (e) { return []; }   // the table is made by the import's guard; until then nothing is kept
 }
+// THE FILE'S LAST DATED WORD FOR A CONTRACT IT STILL CARRIES (night watch, 21 Dec 2026: Ida Purnama, Xcel). TDG's file of
+// 14 Dec embarked him on Xcel on 9 Dec; the file of 20 Dec still has him On board Xcel but WITHOUT the embark date. A blank
+// embark never closes a kept contract (keepContracts, 16 Nov 2026), yet nothing read the open row: the schedule had no running
+// leg for him, and the board's "known completed" rule read the 28 Nov sign-off of his PREVIOUS Xcel contract as the end of the
+// one TDG has him On board for — off the board, the audit site and HON's seat reader. An On board row with no readable embark
+// takes the embark of the crew's open kept contract on the SAME hull (the newest): TDG's own word, never a date the console
+// infers. A row with its own embark, a kept contract on another hull or one the record closed changes nothing.
+export async function fetchOpenKept(env) {
+  try {
+    const { results } = await env.DB.prepare("SELECT sc, embarked_at, vessel FROM registry_contract WHERE closed_run_at IS NULL AND debarked_at IS NULL").all();
+    return results || [];
+  } catch (e) { return []; }   // the table is made by the import's guard; until then nothing is kept
+}
+export function datedFromKept(rows, openKept) {
+  const vk = (v) => String(v || "").trim().toLowerCase();
+  const by = {};
+  for (const k of openKept || []) if (k && k.sc && dayOf(k.embarked_at) && vk(k.vessel)) (by[k.sc] = by[k.sc] || []).push(k);
+  return (rows || []).map((r) => {
+    if (!r || dayOf(r.embarked_at) || String(r.status || "").trim().toLowerCase() !== "on board" || !vk(r.vessel)) return r;
+    const hit = (by[r.sc] || []).filter((k) => vk(k.vessel) === vk(r.vessel)).sort((a, b) => String(b.embarked_at).localeCompare(String(a.embarked_at)))[0];
+    return hit ? { ...r, embarked_at: dayOf(hit.embarked_at) } : r;
+  });
+}
 export function keptLegs({ kept, registry, edits, vessels, visits, trainers } = {}) {
   const vmap = visitMap(visits), tset = trainerSet(trainers);
   const brandOf = {};
@@ -729,14 +752,16 @@ export async function boardLegsFromDb(env, today) {
   return out;
 }
 async function boardLegsFromDbUncached(env, today) {
-  const [legs, asg, ended, recMap, rows, edits, counter, open, vessels, taRows, visits, trainers, kept] = await Promise.all([
+  const [legs, asg, ended, recMap, fileRows, edits, counter, open, vessels, taRows, visits, trainers, kept, openKept] = await Promise.all([
     legsFromCounter(env), fetchCurrentAssignments(env, today), fetchRecentSignoffs(env, today), fetchRecordedSignoffs(env),
     fetchRegistryRows(env), fetchContractEdits(env), fetchCounterKeys(env), fetchOpenAssignments(env), fetchVesselBrands(env),
     fetchTurnarounds(env, today).catch(() => []), // the fleet's turnaround days (8 Oct 2026): a projected sign-off lands on one
     fetchContractVisits(env), fetchTrainers(env), // training visits (17 Oct 2026, visits.js)
     fetchKeptContracts(env), // the contracts the file has shown and forgotten (16 Nov 2026)
+    fetchOpenKept(env), // ...and the ones it still carries: an undated On board row keeps its kept embark (21 Dec 2026)
   ]);
   const turnarounds = turnaroundsByShip(taRows);
+  const rows = datedFromKept(fileRows, openKept);
   // ONE PERSON, ONE SHIP for the relief cards too (16 Nov 2026 review): a card the rule rejects — its crew still under a dated
   // contract on another hull past its sign-on — must not date the printer's sign-off or name the reliever either, or the
   // hull's printer is drawn "Contract completed" and the ship empty. A second pass without those cards.
