@@ -26,6 +26,11 @@ const CC = [
   "Joyce Castillo <Joyce.Castillo@tdgcm.ph>",
   "Miguel San Martin <Miguel.Sanmartin@dg3.com>",
 ];
+// Replies go to Rita, like every other email of this console that people answer. The From address
+// (cims@cims.work) receives nothing: Email Routing has no rule for it and refuses the mail with
+// "550 5.1.1 Address does not exist", so Reply All on a radar without a Reply-To bounced on whoever
+// answered (Miguel, 14 and 21 Dec 2026). Pinned by test/doc_radar_reply_to.test.js.
+export const RADAR_REPLY_TO = "Rita.Berenyi@dg3.com";
 
 const WINDOW_DAYS = 90;   // expiring horizon
 const MAX_ROWS = 60;      // safety cap on email size
@@ -409,7 +414,7 @@ export async function sendDocRadar(env, runDate, toOverride, deps = {}) {
   const cc = toOverride ? [] : CC;
   const out = await sendViaMailer(env, {
     templateId: "hr.docradar.v1",
-    to, cc,
+    to, cc, replyTo: RADAR_REPLY_TO,
     subject: `Fleet Document Radar · ${runDate} · ${count} flagged`,
     html,
     idempotencyKey: toOverride ? undefined : `docradar-${runDate}`,
