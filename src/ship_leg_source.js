@@ -538,10 +538,16 @@ export function keptLegs({ kept, registry, edits, vessels, visits, trainers } = 
     // the crew's next embark already (a transfer, or the next ship), so the drop date overlapped it — a transfer read as two
     // contracts and the Score Card scored the first leg alone. A sign-off only the file's date gives ends the day before the
     // crew's next embark on any hull, when that embark is earlier (TDG's own date, like the cross-over).
-    if (offSource === "file") {
+    // Rita's typed date neither (night watch, 30 Dec 2026, Sapungan, Freedom): typed for the old plan before TDG re-embarked
+    // the crew, it ran beside the new contract; a typed date AFTER the next embark ends the day before it (one on that very
+    // day, a same-day transfer, stands). TDG's own debark is never moved.
+    if (offSource === "file" || offSource === "rita") {
       const nexts = [].concat((registry || []).filter((r) => r && r.sc === k.sc && !r.visit).map((r) => dayOf(r.on)), all.filter((o) => o !== k && o.sc === k.sc && !copies.includes(o)).map((o) => dayOf(o.embarked_at)))
         .filter((d) => d && d > on).sort();
-      if (nexts[0] && nexts[0] <= off) off = addDaysIso(nexts[0], -1);
+      if (nexts[0] && (offSource === "file" ? nexts[0] <= off : nexts[0] < off)) {
+        off = addDaysIso(nexts[0], -1);
+        if (offSource === "rita") { offSource = "file"; offAt = dayOf(k.closed_run_at); }
+      }
     }
     if (!off || off < on) continue;
     const leg = { ship, name: k.name || null, sc: k.sc, ours: true, on, off, is_current: false, offSource, offAt, source: "registry", kept: true,
