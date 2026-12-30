@@ -227,3 +227,27 @@ test("14 Dec 2026: a re-dated contract is drawn whole, the open copy wins, Rita'
   assert.deepEqual(f(keptLegs({ kept: [row("E", "MV VOYAGER OF THE SEAS", "2026-04-06", null, "2026-11-28T08:00:00Z"), row("E", "MV AZAMARA JOURNEY", "2026-11-20", null, "2026-12-11T08:00:00Z")], registry: [], edits: [], vessels: V }))[0],
     ["Voyager", "2026-04-06", "2026-11-19", "file"]);
 });
+
+// Night watch, 30 Dec 2026 (Sapungan, Freedom). TDG's 26 Dec file moved her Freedom embark from 8 Aug to 7 Dec with no
+// debark: the kept record closed the 8 Aug row and opened 7 Dec (121 days apart, beyond REDATE_DAYS). The 8 Aug contract
+// took the sign-off Rita had typed for it on 17 Oct (25 Mar 2027), so it ran beside the new contract from 7 Dec: two
+// Freedom contracts at once on her statement (sea days counted twice) and, from 25 Mar, a phantom ended contract on the
+// Score Card. A typed date may not run past the same crew's next TDG embark either: it ends the day before, like the file's.
+test("30 Dec: Rita's typed sign-off of a dropped contract never runs past the crew's next embark (Sapungan, Freedom)", () => {
+  const V = [{ name: "Freedom", brand: "Royal Caribbean" }];
+  const kept = [{ sc: "SC-S", name: "Queencel Sapungan", vessel: "MV FREEDOM OF THE SEAS", embarked_at: "2026-08-08", debarked_at: null, closed_run_at: "2026-12-26T19:48:57.503Z" }];
+  const edits = [
+    { sc: "SC-S", seq: 1, on_key: "2026-08-08", sign_off: "2027-03-25", updated_at: "2026-10-17T06:18:58.269Z" },
+    { sc: "SC-S", seq: 2, on_key: "2026-12-07", sign_off: "2027-04-03", updated_at: "2026-12-29T12:46:47.750Z" },
+  ];
+  const registry = [{ sc: "SC-S", ship: "Freedom", on: "2026-12-07", off: "2027-04-03", is_current: true, ours: true, source: "registry" }];
+  const legs = keptLegs({ kept, registry, edits, vessels: V, visits: [], trainers: [] });
+  assert.deepEqual(legs.map((l) => [l.ship, l.on, l.off, l.offSource, !!l.byFile]), [["Freedom", "2026-08-08", "2026-12-06", "file", true]],
+    "the 8 Aug contract ends the day before TDG's 7 Dec embark, never on Rita's old 25 Mar");
+  // the Score Card reads one contract, 8 Aug to 3 Apr: no phantom contract beside the running one
+  const C = scoreContracts(legs.concat(registry), "SC-S");
+  assert.deepEqual(C.map((c) => [c.on, c.off, c.current]), [["2026-08-08", "2027-04-03", true]]);
+  // a typed date BEFORE the next embark stands (Paqueo, above), and so does one ON the day of a same-day transfer
+  const sameDay = keptLegs({ kept, registry: [{ ...registry[0], on: "2027-03-25" }], edits: edits.slice(0, 1), vessels: V });
+  assert.deepEqual(sameDay.map((l) => [l.off, l.offSource]), [["2027-03-25", "rita"]]);
+});

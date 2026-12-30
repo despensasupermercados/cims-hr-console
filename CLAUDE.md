@@ -1990,7 +1990,11 @@ Score Card — read only —, the upload review / profile / dashboard), every fi
 - **"Ended per TDG file" never runs into the next contract**: a kept contract whose only sign-off is the date of the file that
   dropped it ends the day before the crew's next embark on any hull when that is earlier (`keptLegs`) — that file usually
   shows the next embark already, so a transfer read as two contracts and the Score Card could score the first leg alone.
-  TDG's debark and Rita's typed date are never moved.
+  TDG's debark is never moved. **Rita's typed date is moved only when it runs PAST the crew's next embark** (night watch,
+  30 Dec 2026, Sapungan, Freedom: TDG's 26 Dec file moved her embark 8 Aug → 7 Dec with no debark; the 8 Aug contract kept
+  the 25 Mar 2027 Rita had typed on 17 Oct and ran beside the new one — two Freedom contracts at once on her statement and,
+  from 25 Mar, a phantom contract on the Score Card): it then ends the day before that embark, "ended per TDG file"; a
+  typed date before it, or on that very day (a same-day transfer), stands. Pinned by `test/kept_contracts.test.js`.
 - **A re-date of up to a month is one contract** (`REDATE_DAYS` = 31, `counter_sync.js`): between kept copies, and between a
   kept copy and the current file's row on the same hull — a 6 → 16 Apr re-date left a phantom 6 Apr contract. Rita's typed
   sign-off is still matched to a contract within `ABSORB_DAYS`. The count folds with the same window (#406's
