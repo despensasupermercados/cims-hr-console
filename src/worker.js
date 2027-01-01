@@ -147,6 +147,19 @@ const _reportOutbox = installReportOutbox({
     await env.DB.prepare("UPDATE report_outbox SET " + keys.map((k) => k + "=?").join(", ") + " WHERE id=?").bind(...keys.map((k) => patch[k]), id).run();
   },
   send: sendViaMailer, log: logActivity, now: () => new Date() });
+// The report outbox (src/report_outbox.js; Miguel, 20 Dec 2026: invoice analysis mails from the platform, not his
+// personal account): rows INSERTed over the authenticated Cloudflare D1 connection by the scheduled invoice task;
+// the hourly cron sends them via the mailer. Recipients locked to dg3.com / cims.work in the module.
+const _reportOutboxReady = memoEnsure(async (env) => { await env.DB.prepare(REPORT_OUTBOX_DDL).run(); }, REPORT_OUTBOX_DDL);
+const _reportOutbox = installReportOutbox({
+  ensure: _reportOutboxReady,
+  rows: async (env, limit) => (await env.DB.prepare("SELECT id, created_at, template_id, subject, html, to_csv, reply_to, attempts FROM report_outbox WHERE sent_at IS NULL AND expired_at IS NULL ORDER BY id LIMIT ?").bind(limit).all()).results || [],
+  stamp: async (env, id, patch) => {
+    const keys = ["sent_at", "expired_at", "attempts", "last_error"].filter((k) => patch[k] !== undefined);
+    if (!keys.length) return;
+    await env.DB.prepare("UPDATE report_outbox SET " + keys.map((k) => k + "=?").join(", ") + " WHERE id=?").bind(...keys.map((k) => patch[k]), id).run();
+  },
+  send: sendViaMailer, log: logActivity, now: () => new Date() });
 // The end-of-contract crew survey (Miguel, 22–23 Oct 2026, src/crew_survey_send.js): /hub/survey/<token> public, the
 // Reports › Crew survey page and the Automation switch signed in; the daily run is OFF until switched on. Feedback only (§1).
 const ensureSurvey = memoEnsure(async (env) => { await env.DB.prepare("CREATE TABLE IF NOT EXISTS app_setting (k TEXT PRIMARY KEY, v TEXT)").run(); for (const q of SURVEY_DDL) await env.DB.prepare(q).run(); for (const q of SURVEY_ALTERS) await addColumn(env, q); }, SURVEY_DDL.concat(SURVEY_ALTERS).join("\n"));
