@@ -6,6 +6,11 @@
 export const PAYROLL = {
   2026: [["01", "2026-02-04"], ["02", "2026-03-04"], ["03", "2026-04-01"], ["04", "2026-04-29"], ["05", "2026-06-03"], ["06", "2026-07-01"],
     ["07", "2026-08-03"], ["08", "2026-09-02"], ["09", "2026-09-30"], ["10", "2026-11-04"], ["11", "2026-12-02"], ["12", "2026-12-30"]],
+  // 2027: Rita's "Payroll dates 2027.xlsx" (SharePoint 1. ACCOUNTING/Brightwell/Payroll dates, 17 Dec 2026), its "Date"
+  // column; approved by Miguel the same day in "2027 crew payroll dates: Brightwell release schedule" ("January ... pays on
+  // Wednesday, 3 February"). The Brightwell release is two to five days earlier; the crew read the day pay lands.
+  2027: [["01", "2027-02-03"], ["02", "2027-03-01"], ["03", "2027-03-31"], ["04", "2027-04-30"], ["05", "2027-06-01"], ["06", "2027-06-30"],
+    ["07", "2027-07-30"], ["08", "2027-09-01"], ["09", "2027-09-30"], ["10", "2027-11-01"], ["11", "2027-12-01"], ["12", "2027-12-30"]],
 };
 
 const iso = (v) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : null);

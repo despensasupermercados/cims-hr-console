@@ -1201,7 +1201,9 @@ download link. An earlier "keep the six" answer is superseded — never attach f
   earn $500", which the engine does not do). The bonus wording is Miguel's approved text; changing it is his call.
 - **Payroll dates are data** (`PAYROLL` in `src/payroll.js`, twelve [month, paid on] pairs per year, from payroll's own PDF):
   2027 is one more list, never derived; with no next date published the page says so, never a guess (a year with no list
-  names THAT year).
+  names THAT year). **2027 is on file since 1 Jan 2027**: Rita's "Payroll dates 2027.xlsx" (SharePoint `1. ACCOUNTING/Brightwell/
+  Payroll dates/`), its "Date" column (the day pay lands; "Release to Brightwell" is the wire, days earlier), approved by
+  Miguel on 17 Dec 2026 ("2027 crew payroll dates: Brightwell release schedule"). The 2028 list is next, from the same place.
 - **The Hub never misleads a seafarer aboard** (23 Oct 2026 review): a failed board read is "We could not load your page
   right now" (503), never "Between contracts" (the preview and the audit say the same); the contract is never Rita's card a
   TDG file dated after its sign-on contradicts (`currentLeg`); the sign-off day reads "sign-off today" and after it "past the

@@ -88,9 +88,14 @@ test("a failed board read is 'could not load', never 'Between contracts' to a se
 });
 
 test("a year payroll has not published names that year, not the next", () => {
-  const h = hubPage(hubModel({ crew: { first_name: "Kevin" }, leg: null, count: null, today: "2027-01-05" }));
-  assert.match(h, /The 2027 dates appear here as soon as payroll publishes them/);
-  assert.doesNotMatch(h, /The 2028 dates appear/);
+  // 2027 is published since 17 Dec 2026 (src/payroll.js), so the unpublished year is 2028
+  const h = hubPage(hubModel({ crew: { first_name: "Kevin" }, leg: null, count: null, today: "2028-01-05" }));
+  assert.match(h, /The 2028 dates appear here as soon as payroll publishes them/);
+  assert.doesNotMatch(h, /The 2029 dates appear/);
+  // a published year shows its dates and names the next one it does not have
+  const p = hubPage(hubModel({ crew: { first_name: "Kevin" }, leg: null, count: null, today: "2027-01-05" }));
+  assert.doesNotMatch(p, /The 2027 dates appear/);
+  assert.match(p, /The 2028 dates appear here as soon as payroll publishes them/);
 });
 
 test("Getaway before service with nobody planned is not an uncovered ship on the dashboard", () => {
