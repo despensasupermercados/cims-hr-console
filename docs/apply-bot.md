@@ -17,7 +17,15 @@ GitHub file API in one piece by the automation. Instead the agent pushes a small
 
 ## Notes
 - Runs on branches only; `main` is excluded.
-- Idempotent: re-running on an already-applied branch is a no-op.
+- Idempotent: re-running on an already-applied branch is a no-op. A block whose NEW
+  text is already in the file is skipped. Until 2 Jan 2027 the check also required
+  OLD to be gone, which an insertion (NEW contains its OLD anchor) never satisfies:
+  resetting a session branch to `main` and force-pushing it carries every spec added
+  on `main` since, and on 1 Jan 2027 `apply/report-outbox.json` inserted its block
+  into `src/worker.js` a second time (a worker that does not load). Pinned by
+  `test/apply_spec.test.js`, which also replays every spec kept under `apply/`.
+- A rebuild commit on a pull request shows its test run as "action required": the
+  push was made by the bot. Check what the bot changed before approving it.
 - Known quirk: the bot's rebuild commit is made with the built-in `GITHUB_TOKEN`,
   which by GitHub policy does **not** trigger further workflow runs (loop
   protection). To run tests on the rebuild, push any commit to the branch as a
