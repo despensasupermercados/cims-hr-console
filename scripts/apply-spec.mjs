@@ -9,8 +9,8 @@
 // Spec shape:
 //   { "target": "src/worker.js", "blocks": [ { "o": <base64 old>, "n": <base64 new> }, ... ] }
 // Each OLD block must occur EXACTLY once in the target (fails loudly otherwise).
-// Idempotent: a block whose NEW is already present (and OLD absent) is skipped, so
-// re-running on an already-applied branch is a safe no-op.
+// Idempotent: a block whose NEW is already present is skipped, so re-running on an
+// already-applied branch is a safe no-op (an insertion included: test/apply_spec.test.js).
 
 import { readFileSync, writeFileSync } from "node:fs";
 
@@ -25,7 +25,9 @@ let applied = 0, skipped = 0;
 (spec.blocks || []).forEach((blk, i) => {
   const o = Buffer.from(blk.o, "base64").toString("utf-8");
   const n = Buffer.from(blk.n, "base64").toString("utf-8");
-  if (src.includes(n) && !src.includes(o)) { skipped++; return; } // already applied
+  // Already applied = NEW is in the file. An insertion's NEW contains its OLD anchor, so "OLD absent" can never be true
+  // for it: on 1 Jan 2027 that test let apply/report-outbox.json insert its block into src/worker.js a second time.
+  if (src.includes(n)) { skipped++; return; }
   const count = src.split(o).length - 1;
   if (count === 0) {
     // OLD not present (and NEW not present either, per the check above): a stale/consumed/poison

@@ -52,9 +52,14 @@ test("payroll: every published year has twelve months, in order, each paid after
 test("payroll: the next payday on or after today, into next year only when it is published", () => {
   assert.deepEqual(nextPayday("2026-10-19"), { year: 2026, m: 10, paid: "2026-11-04", inDays: 16 });
   assert.equal(nextPayday("2026-11-04").inDays, 0);
-  assert.equal(nextPayday("2026-12-31"), null, "2027 is not published yet: no date is invented");
-  const withNext = { ...PAYROLL, 2027: [["12", "2027-01-06"]] };
-  assert.equal(nextPayday("2026-12-31", withNext).paid, "2027-01-06");
+  // 2027 published (Rita's file, approved by Miguel 17 Dec 2026): the last day of 2026 reads January's pay, 3 Feb 2027
+  assert.deepEqual(nextPayday("2026-12-31"), { year: 2027, m: 1, paid: "2027-02-03", inDays: 34 });
+  assert.deepEqual(nextPayday("2027-01-01"), { year: 2027, m: 1, paid: "2027-02-03", inDays: 33 });
+  assert.deepEqual(payrollRows(2027).map((r) => r.paid), ["2027-02-03", "2027-03-01", "2027-03-31", "2027-04-30", "2027-06-01", "2027-06-30",
+    "2027-07-30", "2027-09-01", "2027-09-30", "2027-11-01", "2027-12-01", "2027-12-30"]);
+  assert.equal(nextPayday("2027-12-31"), null, "2028 is not published yet: no date is invented");
+  const withNext = { ...PAYROLL, 2028: [["12", "2028-01-06"]] };
+  assert.equal(nextPayday("2027-12-31", withNext).paid, "2028-01-06");
 });
 
 test("the page: the approved bonus wording, the ladder read from bonus.js, the step times the score", () => {
